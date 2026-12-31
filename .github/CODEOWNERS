@@ -1,7 +1,7 @@
-# 공개 MCP 서버 보안·정책·워크플로 변경 시 저장소 소유자 리뷰 필수
-* @CMListerine
-/.github/ @CMListerine
-/SECURITY.md @CMListerine
-/server.json @CMListerine
-/boxscore/mcp_server.py @CMListerine
-/skills/ @CMListerine
+# 공개 MCP 서버 보안·정책·워크플로 변경 시 저장소 관리자 리뷰 필수
+* @CMJunghoon
+/.github/ @CMJunghoon
+/SECURITY.md @CMJunghoon
+/server.json @CMJunghoon
+/boxscore/mcp_server.py @CMJunghoon
+/skills/ @CMJunghoon
