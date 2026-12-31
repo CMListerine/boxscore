@@ -16,7 +16,11 @@ Paket **CLI · MCP Server · Agent Skill lokal untuk penggunaan pribadi** berbas
 - **Analisis Pertandingan Sorotan Harian (`daily`)**: Memberi skor dan mengurutkan pertandingan penting secara otomatis—walk-off, extra innings, comeback, hujan skor, shutout/duel pitcher, multi-home run, serta penampilan pemain Korea di MLB—lengkap dengan poin utama kedua tim.
 - **Boxscore Lengkap per Pertandingan (`game`)**: Statistik lengkap batter/pitcher, linescore per inning, ringkasan detail kedua tim, serta lini masa skor berbasis fakta statistik (tanpa menerbitkan ulang teks narasi bahasa Inggris MLBAM).
 - **Rekap Musiman per Tim (`team`)**: Cari 30 klub MLB menggunakan singkatan (`LAD`, `SF`), nama Inggris (`Dodgers`), nama Korea (`다저스`), atau ID tim (`119`) untuk melihat klasemen musim, TOP 6 batter/pitcher utama, dan lini masa rekap pertandingan terbaru.
-- **Statistik Musiman Pemain (`player`)**: Ambil statistik memukul dan melempar (musim reguler & postseason) pemain MLB mana pun melalui nama Korea (`오타니`), nama Inggris (`Shohei Ohtani`), atau MLB Player ID (`660271`) dalam satu panggilan API.
+- **Statistik pemain (`player`)** Cari berdasarkan nama atau ID MLB untuk melihat statistik musim reguler dan postseason. `--recent N` menampilkan catatan 1–15 pertandingan terakhir serta rangkuman 7 dan 15 penampilan terakhir. `--splits` merinci statistik berdasarkan tangan dominan lawan, kandang dan tandang, situasi dengan pelari di base kedua atau ketiga, dan bulan. Opsi ini tidak menyertakan postseason.
+- **Jadwal pertandingan (`team --upcoming`)** Lihat hingga 5 laga berikutnya dalam Waktu Standar Korea (KST), beserta perkiraan pitcher pembuka kedua tim, rekor menang–kalah, dan ERA jika tersedia.
+- **Postseason (`postseason`)** Ikuti setiap seri dari Wild Card hingga World Series, lengkap dengan hasil seri, skor tiap laga, dan `game_id`.
+- **Pemain Korea (`koreans`)** Lihat klub, statistik musim, dan penampilan terakhir setiap pemain yang dipantau, termasuk saat timnya libur.
+- **Perbandingan (`compare`)** Bandingkan statistik 2–4 pemain atau lihat rekor pertemuan dua tim beserta jumlah run yang dicetak dan kebobolan.
 - **Klasemen Tim (`standings`)**: Klasemen divisi, Wild Card, dan keseluruhan liga (mendukung filter AL/NL).
 - **Peringkat Pemimpin Statistik Individu (`leaders`)**: Papan peringkat batter (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, dll.) dan pitcher (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`) dengan filter per kategori.
 - **Cache Lokal TTL Singkat (`cache`)**: Menyimpan cache SQLite jangka pendek (maksimal 24 jam) di direktori cache pengguna (`~/.cache/boxscore/mlb_cache.sqlite3`) untuk mengurangi permintaan API berulang tanpa pengarsipan data permanen.
@@ -45,6 +49,8 @@ uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
 uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
 ```
 
+Setelah versi 0.3.0 terbit di PyPI, gunakan `uvx boxscore daily` untuk ringkasan harian dan `uvx boxscore mcp` atau `uvx --from boxscore boxscore-mcp` untuk menjalankan server. Lihat [panduan rilis dalam bahasa Korea](./docs/RELEASING.md).
+
 ### 2) Instalasi CLI secara global
 
 ```bash
@@ -61,6 +67,10 @@ uv venv .venv && uv pip install --python .venv/bin/python -e .
 
 ## Contoh Penggunaan CLI
 
+Sebelum tanggal pembukaan musim reguler dalam jadwal MLB, statistik yang ditampilkan berasal dari musim sebelumnya. Pilih tahun dengan `--season`. Untuk pertandingan pramusim, tambahkan `--spring` ke `daily`, `team`, `player`, `koreans`, `compare players`, atau `compare teams`. Di MCP, gunakan `game_type="S"`.
+
+`--date` mengikuti tanggal pertandingan dalam jadwal MLB. Waktu mulai dalam KST bisa jatuh pada hari berikutnya.
+
 ```bash
 # Ringkasan harian untuk tanggal pertandingan default (Markdown)
 boxscore daily
@@ -70,6 +80,9 @@ boxscore daily --date 2026-09-27 --top 3 --format json
 
 # Hanya pertandingan dengan pemain Korea
 boxscore daily --date 2026-09-27 --korean-only
+
+# Tampilkan tim dan pemain favorit terlebih dahulu
+BOXSCORE_FAVORITE_TEAMS=LAD,SF BOXSCORE_FAVORITE_PLAYERS=660271,이정후 boxscore daily
 
 # Boxscore penuh & lini masa skor satu pertandingan (lihat game_id dari output daily/team)
 boxscore game 823164
@@ -81,6 +94,20 @@ boxscore team Dodgers
 # Statistik memukul & melempar pemain (musim reguler + postseason)
 boxscore player "Shohei Ohtani" --season 2026
 boxscore player "Aaron Judge" --no-postseason
+
+# Penampilan terbaru dan statistik menurut situasi
+boxscore player "Shohei Ohtani" --recent 5
+boxscore player 이정후 --recent 7 --splits
+
+# Postseason, jadwal mendatang, dan pramusim
+boxscore postseason --season 2026
+boxscore team LAD --upcoming --limit 3
+boxscore daily --spring --date 2026-03-10
+
+# Laporan pemain Korea dan perbandingan statistik
+boxscore koreans
+boxscore compare players "Shohei Ohtani" "Aaron Judge"
+boxscore compare teams LAD SF --season 2026
 
 # Klasemen tim (divisions / wildcard / overall / all)
 boxscore standings --view divisions
@@ -130,8 +157,14 @@ Jika sudah terinstal secara lokal, Anda dapat menjalankannya lebih cepat dengan 
 | `get_game_detail` | Read-Only | Boxscore lengkap batter/pitcher, linescore, ringkasan kedua tim, dan lini masa skor berbasis fakta |
 | `get_standings` | Read-Only | Klasemen divisi, Wild Card, dan keseluruhan (dapat difilter AL/NL) |
 | `get_leaders` | Read-Only | Papan peringkat individu batter dan pitcher (filter satu kategori opsional) |
-| `get_team_recaps` | Read-Only | Rekor musim tim, TOP 6 batter/pitcher, dan lini masa rekap pertandingan terbaru/bulanan |
-| `get_player_stats` | Read-Only | Statistik batter/pitcher musim reguler & postseason pemain (nama Inggris/Korea atau ID) |
+| `get_team_recaps` | Read-Only | Rekor tim dan rekap laga terakhir, atau jadwal dan perkiraan pitcher pembuka dengan `include_upcoming=true` |
+| `get_player_stats` | Read-Only | Statistik memukul dan melempar, catatan laga terbaru (`recent`), dan rincian per situasi (`splits`) |
+| `get_postseason` | Read-Only | Rekor seri, skor, dan ID pertandingan tiap babak |
+| `get_koreans` | Read-Only | Statistik musim dan penampilan terakhir pemain Korea yang dipantau |
+| `compare_players` | Read-Only | Perbandingan 2–4 pemain berdasarkan nama atau ID |
+| `compare_teams` | Read-Only | Rekor pertemuan dua tim, jumlah run kedua tim, dan lima pertemuan terakhir |
+
+Pada klien yang mendukung prompt MCP, gunakan `morning-briefing` untuk ringkasan harian (`date` opsional) atau `korean-leaguers-report` untuk laporan pemain Korea. Keduanya meminta ringkasan dalam bahasa Korea.
 
 > **Catatan Keamanan**: Seluruh alat MCP memiliki anotasi `read_only_hint=True` dan `destructive_hint=False`, berjalan eksklusif melalui `stdio` lokal, menerapkan validasi input ketat (Fail-Closed), dan tidak menulis file di luar basis data cache TTL singkat. Lihat [SECURITY.md](./SECURITY.md) untuk model ancaman dan prosedur pelaporan kerentanan.
 
@@ -160,7 +193,9 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 
 | Nama Variabel | Default | Deskripsi |
 |---|---|---|
-| `BOXSCORE_SEASON_YEAR` | `2026` | Tahun musim MLB default |
+| `BOXSCORE_SEASON_YEAR` | Otomatis | Pilih musim default (2020–2035) |
+| `BOXSCORE_FAVORITE_TEAMS` | Kosong | Prioritaskan hingga 10 tim dalam `daily`, pisahkan dengan koma, misalnya `LAD,SF` |
+| `BOXSCORE_FAVORITE_PLAYERS` | Kosong | Prioritaskan hingga 10 pemain dalam `daily` dengan ID MLB atau alias yang dikenali, misalnya `660271,이정후` |
 | `BOXSCORE_CACHE_DIR` | `~/.cache/boxscore` *(Windows: `%LOCALAPPDATA%\boxscore\Cache`)* | Direktori penyimpanan cache SQLite lokal TTL singkat |
 
 ---
@@ -171,6 +206,7 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
+uv build
 ```
 
 - **CI Otomatis**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Matriks pengujian & build Python 3.11–3.13, verifikasi handshake stdio MCP, penjaga kebijakan MCP publik & kepatuhan MLBAM, serta `pip-audit`

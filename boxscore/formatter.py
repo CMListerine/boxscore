@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, Callable
 
 from boxscore.core.sanitize import escape_md_inline, sanitize_text
+from boxscore.schedule_formatter import format_upcoming_md
+
+
+def render_output(data: dict[str, Any], fmt: str, renderer: Callable[[dict[str, Any]], str]) -> str:
+    if fmt == "json":
+        return json.dumps(data, ensure_ascii=False, indent=2)
+    body = renderer(data)
+    if data.get("season_note") and "default_date_note" not in data:
+        return f"> {_md(data['season_note'])}\n\n{body}"
+    return body
 
 
 def _md(value: Any, max_len: int = 120) -> str:
@@ -50,6 +61,12 @@ def format_meta_md(meta: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _score(game: dict[str, Any]) -> str:
+    if game.get("is_final") or game.get("is_live"):
+        return f"{game['away']['score']} - {game['home']['score']}"
+    return "vs"
+
+
 def format_daily_md(data: dict[str, Any], top_issues: int = 5) -> str:
     date_str = _md(data.get("date", ""))
     lines: list[str] = [f"# MLB 데일리 박스스코어 요점 정리 ({date_str})"]
@@ -76,6 +93,17 @@ def format_daily_md(data: dict[str, Any], top_issues: int = 5) -> str:
     if not games:
         lines.extend(["", "해당 날짜에 표시할 경기가 없습니다."])
         return "\n".join(lines)
+
+    if data.get("favorite_game_ids"):
+        lines.extend(["", "## 관심 경기"])
+        for g in games:
+            if g["game_id"] in data["favorite_game_ids"]:
+                away, home = g["away"], g["home"]
+                lines.append(f"- {_md(away['abbr'])} {_score(g)} {_md(home['abbr'])} · {_md(g['status'])} "
+                             f"{_md(g.get('game_datetime_kst'))} (`game_id: {g['game_id']}`)")
+        for player in data.get("favorite_players", []):
+            lines.append(f"- **{_md(player['name'])}** ({_md(player['team'])} · {_md(player['role'])}) "
+                         f"{_md(player['line'])} (`game_id: {player['game_id']}`)")
 
     hl = data.get("daily_highlights", {})
     tb = hl.get("top_batter")
@@ -113,7 +141,7 @@ def format_daily_md(data: dict[str, Any], top_issues: int = 5) -> str:
         away = g["away"]
         home = g["home"]
         lines.append(
-            f"\n### {idx}. {_md(away['short_ko'])} {away['score']} - {home['score']} {_md(home['short_ko'])} "
+            f"\n### {idx}. {_md(away['short_ko'])} {_score(g)} {_md(home['short_ko'])} "
             f"({_md(g['status'])}, `game_id: {g['game_id']}`)"
         )
         if tags:
@@ -133,18 +161,17 @@ def format_daily_md(data: dict[str, Any], top_issues: int = 5) -> str:
         [
             "",
             "## 전체 스코어보드",
-            "| Game ID | 원정 | 점수 | 홈 | 상태 | 주요 태그 |",
-            "|---|---|---:|---|---|---|",
+            "| Game ID | 원정 | 점수 | 홈 | 시작 시각 | 상태 | 주요 태그 |",
+            "|---|---|---:|---|---|---|---|",
         ]
     )
     for g in games:
         away = g["away"]
         home = g["home"]
-        score_txt = f"{away['score']} - {home['score']}"
         tags = ", ".join(_md(t["label"]) for t in g.get("issue_tags", [])[:3]) or "-"
         lines.append(
-            f"| `{g['game_id']}` | {_md(away['short_ko'])} ({_md(away['abbr'])}) | **{score_txt}** | "
-            f"{_md(home['short_ko'])} ({_md(home['abbr'])}) | {_md(g['status'])} | {tags} |"
+            f"| `{g['game_id']}` | {_md(away['short_ko'])} ({_md(away['abbr'])}) | **{_score(g)}** | "
+            f"{_md(home['short_ko'])} ({_md(home['abbr'])}) | {_md(g.get('game_datetime_kst') or '미정')} | {_md(g['status'])} | {tags} |"
         )
 
     return "\n".join(lines)
@@ -154,13 +181,17 @@ def format_game_detail_md(detail: dict[str, Any]) -> str:
     away = detail["away"]
     home = detail["home"]
     lines: list[str] = [
-        f"# {_md(away['name_ko'])} ({_md(away['abbr'])}) {away['score']} - {home['score']} "
+        f"# {_md(away['name_ko'])} ({_md(away['abbr'])}) {_score(detail)} "
         f"{_md(home['name_ko'])} ({_md(home['abbr'])})",
         "",
         f"- **날짜**: {_md(detail.get('game_date', '-'))} · **구분**: {_md(detail.get('game_type_ko', '정규시즌'))} · "
         f"**상태**: {_md(detail.get('status', '-'))}",
         f"- **구장**: {_md(detail.get('venue', '-'))} · **Game ID**: `{detail['game_id']}`",
     ]
+    lines.append(f"- **한국 시작 시각** {_md(detail.get('game_datetime_kst') or '미정')}")
+    if not detail.get("is_final") and not detail.get("is_live"):
+        lines.append(f"- **예고 선발** {_md(away.get('probable_pitcher') or '미정')} vs "
+                     f"{_md(home.get('probable_pitcher') or '미정')}")
     dec = detail.get("decisions", {})
     dec_parts = []
     if dec.get("winner"):
@@ -372,10 +403,13 @@ def format_leaders_md(data: dict[str, Any]) -> str:
 
 
 def format_team_recaps_md(data: dict[str, Any]) -> str:
+    if "upcoming" in data:
+        return format_upcoming_md(data)
     team = data["team"]
     season = data.get("season", "")
+    season_label = "시범경기" if data.get("game_type") == "S" else "시즌"
     month_txt = f" ({data['month']}월)" if data.get("month") else ""
-    lines: list[str] = [f"# {_md(team['name_ko'])} (`{_md(team['abbr'])}`) — {season} 시즌 팀 리캡{month_txt}"]
+    lines: list[str] = [f"# {_md(team['name_ko'])} (`{_md(team['abbr'])}`) — {season} {season_label} 팀 리캡{month_txt}"]
 
     st = data.get("standing")
     if st:
@@ -447,6 +481,8 @@ def format_team_recaps_md(data: dict[str, Any]) -> str:
             f"\n### {_md(item['game_date'])} ({_md(item['home_away_label'])}) vs {_md(opp['short_ko'])} ({_md(opp['abbr'])}) — "
             f"{item['team_score']}:{item['opp_score']} **{_md(recap['result_ko'])}** (`game_id: {item['game_id']}`)"
         )
+        if item.get("game_datetime_kst"):
+            lines.append(f"- **한국 시작 시각** {_md(item['game_datetime_kst'])}")
         if tags:
             lines.append(f"- **태그**: {tags}")
         lines.append(f"- **요약**: {_line(recap['headline'])}")
@@ -494,6 +530,71 @@ def _format_pitching_table(p: dict[str, Any]) -> list[str]:
     ]
 
 
+def _player_section(data: dict[str, Any]) -> dict[str, Any]:
+    return data.get("spring_training") or data.get("regular_season") or {}
+
+
+def _player_season_label(data: dict[str, Any]) -> str:
+    return "시범경기" if data.get("game_type") == "S" else "정규시즌"
+
+
+def _player_table(headers: list[str], rows: list[list[Any]]) -> list[str]:
+    return [
+        "| " + " | ".join(_md(cell) for cell in headers) + " |",
+        "|---|" + "---:|" * (len(headers) - 1),
+        *["| " + " | ".join(_md(cell) for cell in row) + " |" for row in rows],
+    ]
+
+
+def _player_breakdown(data: dict[str, Any]) -> list[str]:
+    lines = []
+    season_label = _player_season_label(data)
+    for group, role in (("hitting", "타자"), ("pitching", "투수")):
+        games = data.get("recent", {}).get(group, [])
+        if games:
+            lines.extend(["", f"## {season_label} {role} 최근 경기 일지", ""])
+            for pace in data["pace"][group]:
+                window = f"최근 {pace['window']}경기"
+                if pace["g"] < pace["window"]:
+                    window += f" 중 {pace['g']}경기 출전"
+                if group == "hitting":
+                    lines.append(
+                        f"- **{window}** · 타율 {_md(pace['avg'])} · OPS {_md(pace['ops'])} · "
+                        f"{pace['hr']}홈런 {pace['rbi']}타점 {pace['sb']}도루"
+                    )
+                else:
+                    lines.append(
+                        f"- **{window}** · {_md(pace['ip'])}이닝 · ERA {_md(pace['era'])} · "
+                        f"WHIP {_md(pace['whip'])} · {pace['so']}탈삼진 {pace['bb']}볼넷"
+                    )
+            keys = (
+                ("ab", "h", "r", "hr", "rbi", "bb", "so", "sb")
+                if group == "hitting" else ("ip", "h", "er", "hr", "bb", "so", "pitches")
+            )
+            rows = []
+            for game in games:
+                side = {True: "홈", False: "원정", None: "-"}[game["is_home"]]
+                rows.append([game["date"], game["opponent"], side, *(game["stat"][k] for k in keys), game["game_id"]])
+            lines.extend(["", *_player_table(["날짜", "상대", "구장", *(k.upper() for k in keys), "경기 ID"], rows)])
+
+        splits = data.get("splits", {}).get(group, [])
+        if splits:
+            keys = (
+                ("g", "ab", "h", "hr", "rbi", "avg", "obp", "slg", "ops")
+                if group == "hitting" else ("g", "ip", "bb", "so", "era", "whip", "baa")
+            )
+            rows = [[sp["label"], *(sp["stat"][k] for k in keys)] for sp in splits]
+            lines.extend(["", f"## {season_label} {role} 상황별 성적", "",
+                          *_player_table(["상황", *(k.upper() for k in keys)], rows)])
+    if "recent" in data and not any(data["recent"].values()):
+        lines.extend(["", "최근 출전 기록이 없습니다."])
+    if "splits" in data and not any(data["splits"].values()):
+        lines.extend(["", "상황별 기록이 없습니다."])
+    if data.get("postseason_note"):
+        lines.extend(["", _md(data["postseason_note"])])
+    return lines
+
+
 def format_player_stats_md(data: dict[str, Any]) -> str:
     season = data.get("season", "")
     pl = data["player"]
@@ -503,7 +604,8 @@ def format_player_stats_md(data: dict[str, Any]) -> str:
     else:
         title_name = _md(pl["full_name"])
 
-    reg = data.get("regular_season") or {}
+    reg = _player_section(data)
+    season_label = _player_season_label(data)
     teams = reg.get("teams") or []
     if teams:
         team_str = " / ".join(f"{_md(t['name_ko'])} (`{_md(t['abbr'])}`)" for t in teams)
@@ -528,11 +630,13 @@ def format_player_stats_md(data: dict[str, Any]) -> str:
     reg_p = reg.get("pitching")
 
     if reg_h:
-        lines.extend(["", f"## {season} 정규시즌 타자 성적", *_format_hitting_table(reg_h)])
+        lines.extend(["", f"## {season} {season_label} 타자 성적", *_format_hitting_table(reg_h)])
     if reg_p:
-        lines.extend(["", f"## {season} 정규시즌 투수 성적", *_format_pitching_table(reg_p)])
+        lines.extend(["", f"## {season} {season_label} 투수 성적", *_format_pitching_table(reg_p)])
     if not reg_h and not reg_p:
-        lines.extend(["", f"## {season} 정규시즌 성적", "- 해당 시즌 정규시즌 출전 기록이 없습니다."])
+        lines.extend(["", f"## {season} {season_label} 성적", "- 해당 시즌 출전 기록이 없습니다."])
+
+    lines.extend(_player_breakdown(data))
 
     ps = data.get("postseason")
     if ps is not None:
@@ -548,3 +652,61 @@ def format_player_stats_md(data: dict[str, Any]) -> str:
             lines.extend(["", f"## {season} 포스트시즌 성적", "- 포스트시즌 출전 기록 없음"])
 
     return "\n".join(lines)
+
+
+def _player_teams(data: dict[str, Any]) -> str:
+    teams = _player_section(data).get("teams", [])
+    season_clubs = " / ".join(t["abbr"] for t in teams)
+    current_team = data["player"].get("current_team")
+    if teams and (not current_team or current_team["id"] == teams[-1]["id"]):
+        return season_clubs
+    if not current_team:
+        return "-"
+    label = current_team["name_ko"] if current_team["abbr"] == "PRO" else current_team["abbr"]
+    return f"{season_clubs} (현재 {label})" if season_clubs else f"현재 {label}"
+
+
+def format_koreans_md(data: dict[str, Any]) -> str:
+    rows = []
+    for entry in data["players"]:
+        profile = entry["player"]
+        stats = _player_section(entry)
+        h, p = stats.get("hitting"), stats.get("pitching")
+        hitting = f"{h['g']}경기 {h['avg']} {h['hr']}홈런 OPS {h['ops']}" if h else "-"
+        pitching = f"{p['g']}등판 {p['w']}승 {p['l']}패 ERA {p['era']}" if p else "-"
+        latest = []
+        for group, games in entry["recent"].items():
+            if not games:
+                continue
+            game = games[0]
+            stat = game["stat"]
+            line = (
+                f"{stat['ab']}타수 {stat['h']}안타"
+                if group == "hitting" else f"{stat['ip']}이닝 {stat['er']}자책"
+            )
+            latest.append(f"{game['date']} {game['opponent']}전 {line} ({game['game_id']})")
+        status = "정보 없음" if entry.get("unavailable") else "출전 기록 없음"
+        rows.append([profile["name_ko"], _player_teams(entry), hitting, pitching, " / ".join(latest) or status])
+    return "\n".join([
+        f"# {data['season']} {_player_season_label(data)} 코리안 리거 현황", "",
+        *_player_table(["선수", "시즌 소속", "타격", "투구", "최근 출전 (경기 ID)"], rows),
+    ])
+
+
+def format_player_comparison_md(data: dict[str, Any]) -> str:
+    players = data["players"]
+    names = [p["player"]["name_ko"] or p["player"]["full_name"] for p in players]
+    rows = [["시즌 소속", *(_player_teams(p) for p in players)]]
+    for group, role, keys in (
+        ("hitting", "타자", ("g", "ab", "h", "hr", "rbi", "sb", "avg", "obp", "slg", "ops")),
+        ("pitching", "투수", ("g", "gs", "ip", "w", "l", "sv", "so", "bb", "era", "whip")),
+    ):
+        stats = [_player_section(p).get(group) or {} for p in players]
+        if any(stats):
+            rows.extend([[f"{role} {key.upper()}", *(s.get(key, "-") for s in stats)] for key in keys])
+    if len(rows) == 1:
+        rows.append(["출전 기록", *(["없음"] * len(players))])
+    return "\n".join([
+        f"# {data['season']} {_player_season_label(data)} 선수 비교", "",
+        *_player_table(["지표", *names], rows),
+    ])

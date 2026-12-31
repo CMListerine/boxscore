@@ -231,6 +231,21 @@ def _format_pitcher_line(p: dict[str, Any]) -> str:
     return f"{p['ip']}이닝 {p['h']}피안타 {p['k']}탈삼진 {p['bb']}볼넷 {er_txt}"
 
 
+def appearance_lines(game: dict[str, Any], box: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """데일리 관심 선수용 출전 요약. 추가 선수 조회 없이 당일 타석·등판만 표시한다."""
+    rows = []
+    for side in ("away", "home"):
+        for key, role, clean, render in (
+            ("Batters", "타자", clean_batters, _format_batter_line),
+            ("Pitchers", "투수", clean_pitchers, _format_pitcher_line),
+        ):
+            for row in clean((box or {}).get(side + key, [])):
+                rows.append({"person_id": row["person_id"], "name": row["display_name"],
+                             "game_id": game["game_id"], "team": game[side]["abbr"],
+                             "role": role, "line": render(row)})
+    return rows
+
+
 def _extract_linescore_summary(linescore: dict[str, Any] | None) -> dict[str, Any]:
     if not linescore:
         return {
@@ -380,6 +395,8 @@ def _build_team_recap(
     result_code = "W" if won else ("L" if lost else ("LIVE" if status in LIVE_STATUSES else "SCH"))
     result_ko = "승" if won else ("패" if lost else ("진행중" if result_code == "LIVE" else "예정"))
 
+    if is_final and score == opp_score:
+        result_code, result_ko = "T", "무승부"
     if not batters and not pitchers:
         return {
             "side": side,
@@ -389,8 +406,8 @@ def _build_team_recap(
             "abbr": team_meta["abbr"],
             "result": result_code,
             "result_ko": result_ko,
-            "headline": f"{opp_meta['short_ko']}전 경기 예정 ({status})",
-            "bullets": [{"category": "일정", "text": "경기 개시 후 박스스코어 수치를 바탕으로 팀별 요점이 자동 정리됩니다."}],
+            "headline": f"{opp_meta['short_ko']}전 {result_ko} ({status})",
+            "bullets": [] if is_final else [{"category": "일정", "text": "경기 개시 후 박스스코어 수치를 바탕으로 팀별 요점이 자동 정리됩니다."}],
             "batting_mvp": None,
             "pitching_mvp": None,
             "korean_players": [],
@@ -474,6 +491,8 @@ def _build_team_recap(
             headline = f"1점 차 접전 끝 {score}-{opp_score} 석패 (잔루 {total_lob}개)"
         else:
             headline = f"{opp_meta['short_ko']}에 {score}-{opp_score} 패배 (팀 {total_h}안타)"
+    elif is_final:
+        headline = f"{opp_meta['short_ko']}전 {score}-{opp_score} 무승부"
     else:
         headline = f"{opp_meta['short_ko']}전 {score}-{opp_score} 진행 중"
 
@@ -707,7 +726,7 @@ def analyze_game(
         issue_score += 18 + min((total_runs - 12) * 2, 14)
         issue_tags.append({"label": "화력 난타전", "tone": "amber"})
         reasons.append(f"양 팀 합산 {total_runs}득점·{total_hrs}홈런 대폭발")
-    elif is_final and (away_score == 0 or home_score == 0):
+    elif is_final and run_diff > 0 and (away_score == 0 or home_score == 0):
         issue_score += 14
         issue_tags.append({"label": "완봉승", "tone": "green"})
         shutout_team = away_meta["short_ko"] if home_score == 0 else home_meta["short_ko"]
@@ -743,7 +762,7 @@ def analyze_game(
         reasons.append(f"코리안 리거 {ko_all[0]['name_ko']} 출전 ({ko_all[0]['line']})")
 
     if not issue_tags and is_final:
-        issue_tags.append({"label": "정규시즌", "tone": "neutral"})
+        issue_tags.append({"label": GAME_TYPE_LABELS.get(game_type, "경기 종료"), "tone": "neutral"})
 
     issue_level = "HOT" if issue_score >= 45 else ("MAJOR" if issue_score >= 28 else ("NOTABLE" if issue_score >= 15 else "NORMAL"))
 
@@ -759,6 +778,7 @@ def analyze_game(
         "game_id": game_id,
         "game_date": _clean_api_str(game_sched.get("game_date", ""), max_len=16),
         "game_datetime": _clean_api_str(game_sched.get("game_datetime", ""), max_len=32),
+        "game_datetime_kst": _clean_api_str(game_sched.get("game_datetime_kst", ""), max_len=32),
         "game_type": game_type,
         "game_type_ko": GAME_TYPE_LABELS.get(game_type, "정규시즌"),
         "status": status,

@@ -5,26 +5,11 @@
 
 from __future__ import annotations
 
-import os
 import unicodedata
 from typing import Any
 
+from boxscore.core.sanitize import InputError
 
-def _load_season_year() -> int:
-    raw = os.environ.get("BOXSCORE_SEASON_YEAR", "2026").strip()
-    try:
-        year = int(raw)
-        if 2020 <= year <= 2035:
-            return year
-    except ValueError:
-        pass
-    return 2026
-
-
-SEASON_YEAR = _load_season_year()
-SEASON_START = f"{SEASON_YEAR}-03-25"
-SEASON_END = f"{SEASON_YEAR}-10-31"
-DEFAULT_FALLBACK_DATE = f"{SEASON_YEAR}-09-27"  # 정규시즌 최종일 기준 기본 폴백
 
 # 비대량·단기 캐시 정책: 영구 DB 적재 없이 최대 24시간 단기 캐시만 유지
 SHORT_CACHE_TTL_SECONDS = 86400
@@ -40,19 +25,12 @@ LEGAL_NOTICE: dict[str, str] = {
     ),
     "data_terms_ko": (
         "경기 통계 수치는 개인·비상업·비대량 이용 범위 내에서 MLB Stats API를 참조하며 "
-        f"(Copyright {SEASON_YEAR} MLB Advanced Media, L.P.), "
+        "(Copyright MLB Advanced Media, L.P.), "
         "공식 구단 로고·선수 사진·영문 원문 중계 문장은 사용하지 않습니다."
     ),
     "terms_url": "http://gdx.mlb.com/components/copyright.txt",
     "oss_notice_ko": "오픈소스 래퍼: toddrob99/MLB-StatsAPI (GNU GPLv3)",
 }
-
-QUICK_DATES = [
-    {"date": f"{SEASON_YEAR}-09-27", "label": "정규시즌 최종일", "sub": "9/27"},
-    {"date": f"{SEASON_YEAR}-10-28", "label": "월드시리즈", "sub": "10/28"},
-    {"date": f"{SEASON_YEAR}-07-04", "label": "독립기념일", "sub": "7/4"},
-    {"date": f"{SEASON_YEAR}-03-26", "label": "개막전", "sub": "3/26"},
-]
 
 DIVISION_META: dict[int, dict[str, str | int]] = {
     201: {"id": 201, "league_id": 103, "league": "AL", "league_ko": "아메리칸리그", "name": "AL East", "name_ko": "AL 동부"},
@@ -440,17 +418,17 @@ def resolve_team_id(team: int | str) -> int:
     if isinstance(team, int):
         if team in TEAMS_META:
             return team
-        raise ValueError(f"알 수 없는 MLB 팀 ID입니다: {team}")
+        raise InputError(f"알 수 없는 MLB 팀 ID입니다: {team}")
 
     raw = str(team or "").strip()
     if not raw:
-        raise ValueError("팀 이름, 약어(예: LAD, SF) 또는 팀 ID(예: 119)를 입력하세요.")
+        raise InputError("팀 이름, 약어(예: LAD, SF) 또는 팀 ID(예: 119)를 입력하세요.")
 
     if raw.isdigit():
         tid = int(raw)
         if tid in TEAMS_META:
             return tid
-        raise ValueError(f"알 수 없는 MLB 팀 ID입니다: {tid}")
+        raise InputError(f"알 수 없는 MLB 팀 ID입니다: {tid}")
 
     norm = raw.lower()
     compact = norm.replace(" ", "").replace("-", "").replace(".", "")
@@ -489,9 +467,9 @@ def resolve_team_id(team: int | str) -> int:
         return matches[0][0]
     if len(matches) > 1:
         options = ", ".join(f"{m['name_ko']}({m['abbr']})" for _, m in matches[:5])
-        raise ValueError(f"'{raw}'에 해당하는 팀이 여러 개입니다: {options}. 더 구체적으로 입력해 주세요.")
+        raise InputError(f"'{raw}'에 해당하는 팀이 여러 개입니다: {options}. 더 구체적으로 입력해 주세요.")
 
-    raise ValueError(
+    raise InputError(
         f"'{raw}'에 해당하는 MLB 구단을 찾을 수 없습니다. "
         "예: LAD, SF, 다저스, 샌프란시스코, Yankees, 119"
     )
@@ -529,7 +507,7 @@ def resolve_leader_category(category: str | None, group: str = "hitting") -> dic
             return c
 
     available = ", ".join(f"{c['abbr']}({c['label']})" for c in cats)
-    raise ValueError(f"'{category}'는 {group} 부문에 없는 항목입니다. 가능 항목: {available}")
+    raise InputError(f"'{category}'는 {group} 부문에 없는 항목입니다. 가능 항목: {available}")
 
 
 def strip_accents(text: str) -> str:
@@ -546,21 +524,21 @@ def resolve_known_player_id(player: int | str) -> int | None:
     정적 매핑에 없는 영문 이름 등은 None을 반환해 상위 서비스가 API 검색을 수행하도록 위임합니다.
     """
     if isinstance(player, bool):
-        raise ValueError(f"유효하지 않은 선수 식별자입니다: {player}")
+        raise InputError(f"유효하지 않은 선수 식별자입니다: {player}")
     if isinstance(player, int):
         if 1 <= player <= 99_999_999:
             return player
-        raise ValueError(f"유효하지 않은 MLB 선수 ID입니다: {player}")
+        raise InputError(f"유효하지 않은 MLB 선수 ID입니다: {player}")
 
     raw = str(player or "").strip()
     if not raw:
-        raise ValueError("선수 이름(예: 오타니, 이정후, Aaron Judge) 또는 선수 ID(예: 660271)를 입력하세요.")
+        raise InputError("선수 이름(예: 오타니, 이정후, Aaron Judge) 또는 선수 ID(예: 660271)를 입력하세요.")
 
     if raw.isdigit():
         pid = int(raw)
         if 1 <= pid <= 99_999_999:
             return pid
-        raise ValueError(f"유효하지 않은 MLB 선수 ID입니다: {pid}")
+        raise InputError(f"유효하지 않은 MLB 선수 ID입니다: {pid}")
 
     # 한글 끝의 '선수' 접미사 허용 (예: '오타니 선수' -> '오타니')
     cleaned = raw
@@ -569,7 +547,7 @@ def resolve_known_player_id(player: int | str) -> int | None:
 
     compact = strip_accents(cleaned).replace(" ", "").replace("-", "").replace(".", "").replace("'", "")
     if not compact:
-        raise ValueError("선수 이름 또는 선수 ID를 입력하세요.")
+        raise InputError("선수 이름 또는 선수 ID를 입력하세요.")
 
     # 1) 코리안 리거 한글명 매칭
     for pid, ko_name in KOREAN_PLAYERS.items():

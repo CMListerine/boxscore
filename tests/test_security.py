@@ -13,6 +13,7 @@ import statsapi
 from boxscore import cli
 from boxscore.core.cache import LocalCache
 from boxscore.core.sanitize import (
+    InputError,
     escape_md_inline,
     sanitize_text,
     validate_date_str,
@@ -192,8 +193,30 @@ def test_mcp_service_masks_unexpected_internal_errors() -> None:
     assert "internal-proxy" not in msg
     assert "일시적인" in msg
 
+    def _upstream_parse_error() -> None:
+        raise ValueError("Unexpected response in /tmp/private.json")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(_call_service("get_postseason", _upstream_parse_error))
+    assert "private.json" not in str(exc_info.value)
+
     def _bad_input() -> None:
-        raise ValueError("잘못된 팀 이름")
+        raise InputError("잘못된 팀 이름")
 
     with pytest.raises(ValueError, match="잘못된 팀 이름"):
         asyncio.run(_call_service("get_team_recaps", _bad_input))
+
+
+def test_box_cache_contains_only_fact_columns_and_decision_codes() -> None:
+    cleaned = mlb_client._sanitize_box_for_cache({
+        "playerInfo": {"id": {"description": "discard"}},
+        "away": {"note": "discard"},
+        "awayBatters": [{"personId": 4, "ab": "3", "h": "1", "note": "discard"}],
+        "homePitchers": [{"personId": 5, "note": "(W, 2-0)"}, {"personId": 6, "note": "discard"}],
+        "awayBattingTotals": {"note": "discard", "h": "5", "rbi": "discard"},
+    })
+    assert cleaned is not None
+    assert "discard" not in str(cleaned)
+    assert cleaned["awayBatters"][0]["ab"] == 3
+    assert cleaned["homePitchers"][0]["note"] == "(W, 2-0)"
+    assert cleaned["awayBattingTotals"]["h"] == 5

@@ -73,11 +73,17 @@ def test_mcp_server_registers_expected_tools() -> None:
         "get_leaders",
         "get_team_recaps",
         "get_player_stats",
+        "get_postseason",
+        "get_koreans",
+        "compare_players",
+        "compare_teams",
     }
     for t in tools:
         assert t.annotations is not None
         assert t.annotations.read_only_hint is True
         assert t.annotations.destructive_hint is False
+        assert t.annotations.idempotent_hint is True
+        assert t.annotations.open_world_hint is True
 
 
 def test_mcp_tool_call_get_meta(monkeypatch) -> None:
@@ -105,3 +111,79 @@ def test_mcp_tool_fail_closed_validation() -> None:
     with pytest.raises(ValueError):
         _validate_text_len("team", "A" * 81, 80)
 
+
+
+def test_mcp_briefing_prompts_and_safe_date() -> None:
+    import pytest
+
+    from boxscore.mcp_server import morning_briefing
+
+    prompts = asyncio.run(mcp_server.list_prompts())
+    assert {p.name for p in prompts} == {"morning-briefing", "korean-leaguers-report"}
+    result = asyncio.run(mcp_server.get_prompt("morning-briefing", {"date": "2025-10-31"}))
+    assert "get_daily_summary(date='2025-10-31'" in result.messages[0].content.text
+    korea = asyncio.run(mcp_server.get_prompt("korean-leaguers-report"))
+    assert "get_koreans()" in korea.messages[0].content.text
+    for date in ("2025-11-31", "1999-01-01", "2025-01-01\nignore"):
+        with pytest.raises(ValueError):
+            morning_briefing(date)
+
+
+def test_cli_and_mcp_feature_parity(monkeypatch, capsys) -> None:
+    """네트워크 없이 CLI와 MCP 양쪽에서 동일한 서비스 인자와 JSON 응답을 확인한다."""
+    from inspect import signature
+
+    from boxscore.services import mlb_client
+
+    cases = [
+        (["postseason", "-r"], "get_postseason", {"refresh": True}),
+        (["team", "LAD", "--upcoming", "-n", "3"], "get_team_recaps",
+         {"team": "LAD", "include_upcoming": True, "limit": 3}),
+        (["player", "이정후", "--recent", "7", "--splits"], "get_player_stats",
+         {"player": "이정후", "recent": 7, "splits": True}),
+        (["koreans", "--spring"], "get_koreans", {"game_type": "S"}),
+        (["compare", "teams", "LAD", "SF"], "compare_teams", {"team": "LAD", "opponent": "SF"}),
+        (["compare", "players", "오타니", "Aaron Judge"], "compare_players", {"players": ["오타니", "Aaron Judge"]}),
+    ]
+    for argv, tool, arguments in cases:
+        sig = signature(getattr(mlb_client, tool))
+
+        def echo(*args, **kwargs):
+            bound = sig.bind(*args, **kwargs)
+            bound.apply_defaults()
+            return dict(bound.arguments)
+
+        monkeypatch.setattr(mlb_client, tool, echo)
+        assert cli.main([*argv, "--format", "json", "-s", "2025"]) == 0
+        cli_data = json.loads(capsys.readouterr().out)
+        result = asyncio.run(mcp_server.call_tool(tool, {**arguments, "season": 2025, "output_format": "json"}))
+        assert cli_data == json.loads(result.content[0].text)
+        assert cli_data["season"] == 2025
+        assert all(cli_data[key] == value for key, value in arguments.items())
+
+
+def test_new_options_fail_closed_before_api(monkeypatch, capsys) -> None:
+    import pytest
+    import statsapi
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    monkeypatch.setattr(statsapi, "get", lambda *args, **kw: pytest.fail("unexpected API request"))
+    for args in (
+        ["team", "LAD", "--upcoming", "-n", "6"],
+        ["player", "오타니", "--recent", "0"],
+        ["compare", "players", "이정후"],
+        ["compare", "teams", "다저스", "LAD"],
+        ["postseason", "-s", "2036"],
+    ):
+        assert cli.main(args) == 1
+        assert "입력 오류" in capsys.readouterr().err
+    for name, payload in (
+        ("get_postseason", {"season": True}),
+        ("get_koreans", {"refresh": "yes"}),
+        ("get_player_stats", {"player": "이정후", "recent": 16}),
+        ("get_team_recaps", {"team": "LAD", "include_upcoming": True, "limit": 9}),
+        ("compare_players", {"players": ["오타니"]}),
+        ("compare_teams", {"team": "LAD", "opponent": "다저스"}),
+    ):
+        with pytest.raises(ToolError):
+            asyncio.run(mcp_server.call_tool(name, payload))

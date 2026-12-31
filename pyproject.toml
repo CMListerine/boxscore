@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "boxscore"
-version = "0.2.0"
+version = "0.3.0"
 description = "비공식 개인용 메이저리그(MLB) 박스스코어 요점 정리 CLI 및 MCP 서버 (MLB-StatsAPI 기반)"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -14,7 +14,6 @@ keywords = ["mlb", "baseball", "boxscore", "mcp", "agent-skill", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: End Users/Desktop",
-    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -24,6 +23,8 @@ classifiers = [
 dependencies = [
     "MLB-StatsAPI>=1.9.0",
     "mcp>=2.0.0",
+    "pydantic>=2.0.0",
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
