@@ -10,6 +10,7 @@ from typing import Any, Sequence
 from boxscore import __version__
 from boxscore.core.cache import cache
 from boxscore.core.constants import SEASON_YEAR
+from boxscore.core.sanitize import validate_int_range
 from boxscore.formatter import (
     format_daily_md,
     format_game_detail_md,
@@ -121,12 +122,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "daily":
+            top_n = validate_int_range("top", args.top, 1, 15)
             data = mlb_client.get_daily_summary(
                 date_str=args.date,
                 refresh=args.refresh,
                 korean_only=args.korean_only,
             )
-            _emit(data, args.format, lambda d: format_daily_md(d, top_issues=args.top))
+            _emit(data, args.format, lambda d: format_daily_md(d, top_issues=top_n))
             return 0
 
         if args.command == "game":

@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
@@ -75,14 +75,14 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
-      - name: Enforce public MCP, stdout hygiene, and MLBAM compliance rules
+      - name: Enforce public MCP, stdout hygiene, supply-chain, and MLBAM compliance rules
         run: |
           python - <<'EOF'
           import ast
@@ -93,10 +93,19 @@ jobs:
 
           root = Path(".")
 
-          # 1. 필수 거버넌스 및 스킬 파일 존재 확인
+          readmes = [
+              "README.md",
+              "README.en.md",
+              "README.ja.md",
+              "README.th.md",
+              "README.vi.md",
+              "README.id.md",
+          ]
+
+          # 1. 필수 거버넌스, 다국어 README 및 스킬 파일 존재 확인
           required_files = [
               "LICENSE",
-              "README.md",
+              *readmes,
               "SECURITY.md",
               "CONTRIBUTING.md",
               "CODE_OF_CONDUCT.md",
@@ -127,25 +136,34 @@ jobs:
               assert pkg["version"] == pkg_version, "server.json packages 버전 불일치"
               assert pkg["transport"]["type"] == "stdio", "로컬 stdio 전송만 허용됩니다."
 
-          # 4. examples/mcp_config.json 유효성 및 플레이스홀더 잔존 검사
+          # 4. 설정 예시·다국어 README 플레이스홀더 및 상대 링크 유효성 검사
           mcp_example = json.loads((root / "examples/mcp_config.json").read_text(encoding="utf-8"))
           assert "boxscore" in mcp_example.get("mcpServers", {})
-          for rel in ("pyproject.toml", "README.md", "skills/boxscore/SKILL.md", "examples/mcp_config.json", "server.json"):
-              assert "<GITHUB_USER>" not in (root / rel).read_text(encoding="utf-8"), f"플레이스홀더 잔존: {rel}"
 
-          # 5. mcp_server.py stdout 오염(print 호출) 금지 검사
-          mcp_ast = ast.parse((root / "boxscore/mcp_server.py").read_text(encoding="utf-8"))
-          for node in ast.walk(mcp_ast):
-              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
-                  raise AssertionError("boxscore/mcp_server.py에서 print() 사용 금지 (stdio 스트림 보호)")
+          mlbstatic_url_re = re.compile(r"(?:https?:)?//[a-z0-9.-]*mlbstatic\.com", re.IGNORECASE)
+          rel_link_re = re.compile(r"\]\(\./([^)#]+)\)")
+          for rel in ("pyproject.toml", *readmes, "skills/boxscore/SKILL.md", "examples/mcp_config.json", "server.json"):
+              text = (root / rel).read_text(encoding="utf-8")
+              assert "<GITHUB_USER>" not in text, f"플레이스홀더 잔존: {rel}"
+              assert not mlbstatic_url_re.search(text), f"MLB 공식 로고/이미지 URL 금지 위반: {rel}"
+          for readme in readmes:
+              text = (root / readme).read_text(encoding="utf-8")
+              for target in rel_link_re.findall(text):
+                  assert (root / target).exists(), f"깨진 상대 링크({readme}): ./{target}"
 
-          # 6. boxscore/ 패키지 내 위험 호출(subprocess, os.system, eval, exec) 및 금지 URL 검사
+          # 5. GitHub Actions 커밋 SHA 고정(40자 hex) 공급망 보안 검사
+          sha_uses_re = re.compile(r"^\s*-?\s*uses:\s*[^@\s]+@[0-9a-f]{40}(?:\s+#.*)?$")
+          for wf in (root / ".github/workflows").glob("*.yml"):
+              for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+                  if re.match(r"^\s*-?\s*uses:\s*", line):
+                      assert sha_uses_re.match(line), f"GitHub Actions 커밋 SHA 미고정 ({wf}:{lineno}): {line}"
+
+          # 6. boxscore/ 패키지 내 stdio stdout 오염(cli.py 제외 print 금지), 위험 호출, 금지 URL 검사
           for py_file in (root / "boxscore").rglob("*.py"):
               src = py_file.read_text(encoding="utf-8")
-              assert "https://www.mlbstatic.com" not in src and "http://www.mlbstatic.com" not in src, (
-                  f"MLB 공식 로고/이미지 URL 금지 위반: {py_file}"
-              )
+              assert not mlbstatic_url_re.search(src), f"MLB 공식 로고/이미지 URL 금지 위반: {py_file}"
               tree = ast.parse(src)
+              allow_print = py_file.as_posix() == "boxscore/cli.py"
               for node in ast.walk(tree):
                   if isinstance(node, ast.Import):
                       for alias in node.names:
@@ -153,8 +171,11 @@ jobs:
                   elif isinstance(node, ast.ImportFrom):
                       assert node.module != "subprocess", f"subprocess 금지: {py_file}"
                   elif isinstance(node, ast.Call):
-                      if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
-                          raise AssertionError(f"{node.func.id}() 사용 금지: {py_file}")
+                      if isinstance(node.func, ast.Name):
+                          if node.func.id in {"eval", "exec"}:
+                              raise AssertionError(f"{node.func.id}() 사용 금지: {py_file}")
+                          if not allow_print and node.func.id == "print":
+                              raise AssertionError(f"MCP 실행 경로에서 print() 사용 금지 (stdio 스트림 보호): {py_file}")
                       if (
                           isinstance(node.func, ast.Attribute)
                           and isinstance(node.func.value, ast.Name)
@@ -163,7 +184,7 @@ jobs:
                       ):
                           raise AssertionError(f"os.{node.func.attr}() 사용 금지: {py_file}")
 
-          print("All public MCP security, compliance, and metadata checks passed.")
+          print("All public MCP security, compliance, supply-chain, and metadata checks passed.")
           EOF
 
   dependency-audit:
@@ -172,10 +193,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       - name: Run pip-audit on installed dependencies
         run: |
