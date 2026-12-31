@@ -16,6 +16,7 @@
 - **デイリー注目試合分析 (`daily`)**: サヨナラ勝ち、延長戦、逆転劇、乱打戦、完封／投手戦、マルチ本塁打、韓国人メジャーリーガー出場試合を自動スコア化し、注目度順に両チームの要点を整理します。
 - **単一試合フル・ボックススコア (`game`)**: 打者・投手の全成績、イニング別ラインスコア、チーム別詳細要点、事実データに基づく得点経過タイムラインを提供します。
 - **チーム別シーズンリキャップ (`team`)**: チーム略称（`LAD`, `SF`）、英語名（`Dodgers`）、韓国語名（`다저스`）、チーム ID（`119`）のいずれでも全 30 球団のシーズン成績、主力打者・投手 TOP 6、試合別要点タイムラインを取得できます。
+- **選手別シーズン成績 (`player`)**: 韓国語名（`오타니`, `이정후`）、英語名（`Shohei Ohtani`）、MLB 選手 ID（`660271`）で特定選手のレギュラーシーズン・ポストシーズン打撃／投手成績を単一 API 呼び出しで高速取得します。
 - **チーム順位表 (`standings`)**: 地区別／ワイルドカード／全体統合順位（AL・NL フィルター対応）。
 - **個人タイトル順位 (`leaders`)**: 打者（HR・AVG・RBI・OPS・H・SB など）／投手（ERA・W・SO・SV・WHIP・IP）部門別リーダーボード（単一部門フィルター対応）。
 - **短期 TTL ローカルキャッシュ (`cache`)**: 重複リクエストを抑えるため、ユーザーキャッシュディレクトリ（`~/.cache/boxscore/mlb_cache.sqlite3`）に最大 24 時間の短期キャッシュのみ保持します。
@@ -77,6 +78,10 @@ boxscore game 823164
 boxscore team SF --month 9 --limit 5
 boxscore team Dodgers
 
+# 選手別シーズン打撃・投手成績（レギュラーシーズン＋ポストシーズン）
+boxscore player "Shohei Ohtani" --season 2026
+boxscore player "Aaron Judge" --no-postseason
+
 # チーム順位表（divisions / wildcard / overall / all）
 boxscore standings --view divisions
 boxscore standings --view wildcard --league NL
@@ -126,6 +131,7 @@ boxscore cache clear
 | `get_standings` | Read-Only | 地区別／ワイルドカード／統合チーム順位（AL・NL フィルター対応） |
 | `get_leaders` | Read-Only | 打者・投手の個人部門別リーダーボード（単一部門フィルター対応） |
 | `get_team_recaps` | Read-Only | 指定球団（略称・英語名・韓国語名・ID）のシーズン成績、主力 TOP 6、試合別リキャップ |
+| `get_player_stats` | Read-Only | 指定選手（韓国語名・英語名・ID）のシーズン打撃・投手成績（レギュラー＆ポストシーズン） |
 
 > **セキュリティに関する注意**: すべての MCP ツールに `read_only_hint=True` / `destructive_hint=False` アノテーションを設定しており、ローカル `stdio` 専用・Fail-Closed 入力検証・読み取り専用アクセスを徹底しています。詳細は [SECURITY.md](./SECURITY.md) をご覧ください。
 

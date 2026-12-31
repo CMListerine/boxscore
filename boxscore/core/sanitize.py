@@ -16,6 +16,7 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MIN_SEASON_YEAR = 2020
 MAX_SEASON_YEAR = 2035
 MAX_GAME_ID = 99_999_999
+MAX_PLAYER_ID = 99_999_999
 
 
 def sanitize_text(value: Any, max_len: int = 120) -> str:
@@ -56,6 +57,12 @@ def validate_game_id(game_id: int) -> int:
     if isinstance(game_id, bool) or not isinstance(game_id, int) or not (1 <= game_id <= MAX_GAME_ID):
         raise ValueError(f"유효하지 않은 game_id입니다: {game_id}")
     return game_id
+
+
+def validate_player_id(player_id: int) -> int:
+    if isinstance(player_id, bool) or not isinstance(player_id, int) or not (1 <= player_id <= MAX_PLAYER_ID):
+        raise ValueError(f"유효하지 않은 player_id입니다: {player_id}")
+    return player_id
 
 
 def validate_int_range(name: str, value: int, min_val: int, max_val: int) -> int:

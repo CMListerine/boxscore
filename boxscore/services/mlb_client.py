@@ -23,6 +23,7 @@ from boxscore.core.constants import (
     LEGAL_NOTICE,
     LIVE_CACHE_TTL_SECONDS,
     PITCHING_LEADER_CATEGORIES,
+    PLAYER_KO_NAMES,
     QUICK_DATES,
     SEASON_END,
     SEASON_START,
@@ -31,14 +32,17 @@ from boxscore.core.constants import (
     STANDINGS_CACHE_TTL_SECONDS,
     TEAMS_META,
     get_team_meta,
+    resolve_known_player_id,
     resolve_leader_category,
     resolve_team_id,
+    strip_accents,
 )
 from boxscore.core.sanitize import (
     sanitize_text,
     validate_date_str,
     validate_game_id,
     validate_int_range,
+    validate_player_id,
     validate_season,
     validate_text_len,
 )
@@ -882,3 +886,358 @@ def get_team_recaps(
         "total_games_in_range": len(final_games),
         "recaps": recap_items,
     }
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (ValueError, TypeError):
+        return default
+
+
+def _fetch_season_players_index(season: int) -> list[dict[str, Any]]:
+    """특정 시즌 MLB 등록 선수 최소 인덱스 조회 (단기 TTL 캐시, 사진·서술 텍스트 미포함)."""
+    cache_key = f"season_players:{season}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    raw = statsapi.get(
+        "sports_players",
+        {
+            "season": season,
+            "sportId": 1,
+            "fields": "people,id,fullName,firstName,lastName,currentTeam,id,primaryPosition,abbreviation",
+        },
+    )
+    index: list[dict[str, Any]] = []
+    for p in raw.get("people", []):
+        pid = _safe_int(p.get("id"))
+        if pid <= 0:
+            continue
+        full_name = sanitize_text(p.get("fullName", ""), max_len=80)
+        if not full_name:
+            continue
+        last_name = sanitize_text(p.get("lastName", ""), max_len=40)
+        team_id = _safe_int((p.get("currentTeam") or {}).get("id"))
+        pos = sanitize_text((p.get("primaryPosition") or {}).get("abbreviation", ""), max_len=12)
+        index.append(
+            {
+                "id": pid,
+                "full_name": full_name,
+                "norm_name": strip_accents(full_name),
+                "last_norm": strip_accents(last_name),
+                "team_id": team_id,
+                "pos": pos,
+            }
+        )
+    cache.set(cache_key, index, ttl_seconds=SHORT_CACHE_TTL_SECONDS)
+    return index
+
+
+def _search_players_in_index(query: str, index: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    norm_q = strip_accents(query).replace(".", " ").replace("-", " ")
+    tokens = [t for t in norm_q.split() if t]
+    if not tokens:
+        return []
+    compact_q = "".join(tokens)
+
+    # 1차: 전체 이름 정확 일치
+    exact = [
+        p
+        for p in index
+        if p["norm_name"].replace(".", "").replace("-", "").replace(" ", "") == compact_q
+    ]
+    if exact:
+        return exact
+
+    # 2차: 모든 토큰 포함 매칭
+    matched: list[dict[str, Any]] = []
+    for p in index:
+        haystack = p["norm_name"].replace(".", " ").replace("-", " ")
+        if all(tok in haystack for tok in tokens):
+            matched.append(p)
+
+    # 단일 성(lastName) 검색 시 성 정확 일치가 유일하면 우선 채택
+    if len(matched) > 1 and len(tokens) == 1:
+        exact_last = [p for p in matched if p["last_norm"] == tokens[0]]
+        if len(exact_last) == 1:
+            return exact_last
+    return matched
+
+
+def _resolve_player_id(player: int | str, season: int) -> int:
+    """선수 ID, 한글 별칭, 영문 이름을 MLB personId로 해석."""
+    known = resolve_known_player_id(player)
+    if known is not None:
+        return known
+
+    raw = sanitize_text(player, max_len=80)
+    if raw.endswith("선수") and len(raw) > 2:
+        raw = raw[:-2].strip()
+
+    matches = _search_players_in_index(raw, _fetch_season_players_index(season))
+    if not matches and season != SEASON_YEAR:
+        matches = _search_players_in_index(raw, _fetch_season_players_index(SEASON_YEAR))
+
+    if len(matches) == 1:
+        return int(matches[0]["id"])
+    if len(matches) > 1:
+        opts = ", ".join(
+            f"{m['full_name']} ({get_team_meta(m['team_id'])['abbr']}, ID: {m['id']})"
+            if m["team_id"]
+            else f"{m['full_name']} (ID: {m['id']})"
+            for m in matches[:5]
+        )
+        raise ValueError(
+            f"'{raw}'에 해당하는 선수가 여러 명입니다: {opts}. 영문 전체 이름 또는 선수 ID로 입력해 주세요."
+        )
+
+    raise ValueError(
+        f"'{raw}'에 해당하는 MLB 선수를 찾을 수 없습니다. "
+        "영문 이름(예: Shohei Ohtani, Aaron Judge), 주요 한글명(예: 오타니, 이정후) 또는 선수 ID(예: 660271)를 입력해 주세요."
+    )
+
+
+def _extract_hitting_stat(stat: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "g": _safe_int(stat.get("gamesPlayed")),
+        "pa": _safe_int(stat.get("plateAppearances")),
+        "ab": _safe_int(stat.get("atBats")),
+        "r": _safe_int(stat.get("runs")),
+        "h": _safe_int(stat.get("hits")),
+        "doubles": _safe_int(stat.get("doubles")),
+        "triples": _safe_int(stat.get("triples")),
+        "hr": _safe_int(stat.get("homeRuns")),
+        "rbi": _safe_int(stat.get("rbi")),
+        "sb": _safe_int(stat.get("stolenBases")),
+        "cs": _safe_int(stat.get("caughtStealing")),
+        "sb_pct": sanitize_text(stat.get("stolenBasePercentage", "-"), max_len=12),
+        "bb": _safe_int(stat.get("baseOnBalls")),
+        "ibb": _safe_int(stat.get("intentionalWalks")),
+        "hbp": _safe_int(stat.get("hitByPitch")),
+        "so": _safe_int(stat.get("strikeOuts")),
+        "gidp": _safe_int(stat.get("groundIntoDoublePlay")),
+        "tb": _safe_int(stat.get("totalBases")),
+        "avg": sanitize_text(stat.get("avg", ".000"), max_len=12),
+        "obp": sanitize_text(stat.get("obp", ".000"), max_len=12),
+        "slg": sanitize_text(stat.get("slg", ".000"), max_len=12),
+        "ops": sanitize_text(stat.get("ops", ".000"), max_len=12),
+        "babip": sanitize_text(stat.get("babip", "-"), max_len=12),
+        "ab_per_hr": sanitize_text(stat.get("atBatsPerHomeRun", "-"), max_len=12),
+    }
+
+
+def _extract_pitching_stat(stat: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "g": _safe_int(stat.get("gamesPlayed")),
+        "gs": _safe_int(stat.get("gamesStarted")),
+        "w": _safe_int(stat.get("wins")),
+        "l": _safe_int(stat.get("losses")),
+        "win_pct": sanitize_text(stat.get("winPercentage", "-"), max_len=12),
+        "sv": _safe_int(stat.get("saves")),
+        "svo": _safe_int(stat.get("saveOpportunities")),
+        "hld": _safe_int(stat.get("holds")),
+        "bs": _safe_int(stat.get("blownSaves")),
+        "cg": _safe_int(stat.get("completeGames")),
+        "sho": _safe_int(stat.get("shutouts")),
+        "era": sanitize_text(stat.get("era", "-"), max_len=12),
+        "ip": sanitize_text(stat.get("inningsPitched", "0.0"), max_len=12),
+        "h": _safe_int(stat.get("hits")),
+        "r": _safe_int(stat.get("runs")),
+        "er": _safe_int(stat.get("earnedRuns")),
+        "hr": _safe_int(stat.get("homeRuns")),
+        "bb": _safe_int(stat.get("baseOnBalls")),
+        "ibb": _safe_int(stat.get("intentionalWalks")),
+        "hbp": _safe_int(stat.get("hitBatsmen") if stat.get("hitBatsmen") is not None else stat.get("hitByPitch")),
+        "so": _safe_int(stat.get("strikeOuts")),
+        "whip": sanitize_text(stat.get("whip", "-"), max_len=12),
+        "baa": sanitize_text(stat.get("avg", "-"), max_len=12),
+        "obp": sanitize_text(stat.get("obp", "-"), max_len=12),
+        "slg": sanitize_text(stat.get("slg", "-"), max_len=12),
+        "ops": sanitize_text(stat.get("ops", "-"), max_len=12),
+        "k_per_9": sanitize_text(stat.get("strikeoutsPer9Inn", "-"), max_len=12),
+        "bb_per_9": sanitize_text(stat.get("walksPer9Inn", "-"), max_len=12),
+        "k_bb": sanitize_text(stat.get("strikeoutWalkRatio", "-"), max_len=12),
+        "h_per_9": sanitize_text(stat.get("hitsPer9Inn", "-"), max_len=12),
+        "hr_per_9": sanitize_text(stat.get("homeRunsPer9", "-"), max_len=12),
+        "pitches": _safe_int(stat.get("numberOfPitches")),
+        "strikes": _safe_int(stat.get("strikes")),
+        "strike_pct": sanitize_text(stat.get("strikePercentage", "-"), max_len=12),
+        "pitches_per_ip": sanitize_text(stat.get("pitchesPerInning", "-"), max_len=12),
+        "wp": _safe_int(stat.get("wildPitches")),
+        "bk": _safe_int(stat.get("balks")),
+    }
+
+
+def _select_season_split(
+    splits: list[dict[str, Any]],
+    game_type: str,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """특정 gameType('R' 또는 'P')의 시즌 합계 split과 소속팀 목록을 추출 (시즌 중 트레이드 대응)."""
+    matching = [sp for sp in splits if sp.get("gameType") == game_type]
+    if not matching and game_type == "R":
+        matching = [sp for sp in splits if not sp.get("gameType")]
+    if not matching:
+        return None, []
+
+    teams: list[dict[str, Any]] = []
+    seen_team_ids: set[int] = set()
+    for sp in matching:
+        t = sp.get("team")
+        if isinstance(t, dict) and t.get("id"):
+            tid = _safe_int(t.get("id"))
+            if tid and tid not in seen_team_ids:
+                seen_team_ids.add(tid)
+                tmeta = get_team_meta(tid, sanitize_text(t.get("name", ""), max_len=60))
+                teams.append(
+                    {
+                        "id": tid,
+                        "abbr": str(tmeta["abbr"]),
+                        "name_ko": str(tmeta["name_ko"]),
+                        "short_ko": str(tmeta["short_ko"]),
+                    }
+                )
+
+    # 트레이드 선수(numTeams 포함 또는 team 없는 합계 행)가 있으면 합계 split 우선 선택
+    total_split = next((sp for sp in matching if sp.get("numTeams")), None)
+    if total_split is None and len(matching) > 1:
+        total_split = next((sp for sp in matching if not sp.get("team")), None)
+    if total_split is None:
+        total_split = matching[0]
+
+    return total_split, teams
+
+
+def get_player_stats(
+    player: int | str,
+    season: int = SEASON_YEAR,
+    include_postseason: bool = True,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """특정 선수의 시즌 타자·투수 성적(정규시즌 + 선택적 포스트시즌)을 단일 hydrated API 호출로 조회."""
+    if isinstance(player, str):
+        validated_player: int | str = validate_text_len("player", player, 80)
+    else:
+        validated_player = validate_player_id(player)
+    season = validate_season(season)
+    inc_ps = bool(include_postseason)
+
+    person_id = _resolve_player_id(validated_player, season)
+    cache_key = f"player_stats:{person_id}:{season}:{int(inc_ps)}"
+    if not _should_bypass_cache(cache_key, refresh):
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+    game_types = "[R,P]" if inc_ps else "R"
+    hydrate = f"currentTeam,stats(group=[hitting,pitching],type=season,season={season},gameType={game_types})"
+    raw = statsapi.get("people", {"personIds": person_id, "hydrate": hydrate})
+    people = raw.get("people") or []
+    if not people:
+        raise ValueError(f"선수 ID {person_id} 정보를 MLB Stats API에서 찾을 수 없습니다.")
+
+    person = people[0]
+    full_name = sanitize_text(person.get("fullName", ""), max_len=80)
+    name_ko = PLAYER_KO_NAMES.get(person_id)
+    is_korean = person_id in KOREAN_PLAYERS
+
+    cur_team_raw = person.get("currentTeam") or {}
+    cur_team_id = _safe_int(cur_team_raw.get("id"))
+    current_team = (
+        {
+            "id": cur_team_id,
+            "abbr": str(get_team_meta(cur_team_id)["abbr"]),
+            "name_ko": str(get_team_meta(cur_team_id)["name_ko"]),
+            "short_ko": str(get_team_meta(cur_team_id)["short_ko"]),
+        }
+        if cur_team_id
+        else None
+    )
+
+    pos_raw = person.get("primaryPosition") or {}
+    bat_side = sanitize_text((person.get("batSide") or {}).get("code", ""), max_len=4)
+    pitch_hand = sanitize_text((person.get("pitchHand") or {}).get("code", ""), max_len=4)
+
+    reg_hitting: dict[str, Any] | None = None
+    reg_pitching: dict[str, Any] | None = None
+    ps_hitting: dict[str, Any] | None = None
+    ps_pitching: dict[str, Any] | None = None
+    reg_teams: list[dict[str, Any]] = []
+    ps_teams: list[dict[str, Any]] = []
+    season_age: int | None = None
+
+    def _merge_teams(dst: list[dict[str, Any]], src: list[dict[str, Any]]) -> None:
+        existing = {t["id"] for t in dst}
+        for t in src:
+            if t["id"] not in existing:
+                dst.append(t)
+                existing.add(t["id"])
+
+    for st_block in person.get("stats", []):
+        grp = (st_block.get("group") or {}).get("displayName", "").lower()
+        splits = st_block.get("splits") or []
+        if grp == "hitting":
+            sp_r, teams_r = _select_season_split(splits, "R")
+            if sp_r and isinstance(sp_r.get("stat"), dict):
+                reg_hitting = _extract_hitting_stat(sp_r["stat"])
+                _merge_teams(reg_teams, teams_r)
+                if season_age is None and sp_r["stat"].get("age") is not None:
+                    season_age = _safe_int(sp_r["stat"].get("age"))
+            if inc_ps:
+                sp_p, teams_p = _select_season_split(splits, "P")
+                if sp_p and isinstance(sp_p.get("stat"), dict):
+                    ps_hitting = _extract_hitting_stat(sp_p["stat"])
+                    _merge_teams(ps_teams, teams_p)
+        elif grp == "pitching":
+            sp_r, teams_r = _select_season_split(splits, "R")
+            if sp_r and isinstance(sp_r.get("stat"), dict):
+                reg_pitching = _extract_pitching_stat(sp_r["stat"])
+                _merge_teams(reg_teams, teams_r)
+                if season_age is None and sp_r["stat"].get("age") is not None:
+                    season_age = _safe_int(sp_r["stat"].get("age"))
+            if inc_ps:
+                sp_p, teams_p = _select_season_split(splits, "P")
+                if sp_p and isinstance(sp_p.get("stat"), dict):
+                    ps_pitching = _extract_pitching_stat(sp_p["stat"])
+                    _merge_teams(ps_teams, teams_p)
+
+    if season_age is None and person.get("currentAge") is not None:
+        season_age = _safe_int(person.get("currentAge"))
+
+    payload: dict[str, Any] = {
+        "season": season,
+        "include_postseason": inc_ps,
+        "player": {
+            "person_id": person_id,
+            "full_name": full_name,
+            "name_ko": name_ko,
+            "is_korean": is_korean,
+            "primary_number": sanitize_text(person.get("primaryNumber", ""), max_len=8),
+            "position": sanitize_text(pos_raw.get("abbreviation", ""), max_len=12),
+            "position_name": sanitize_text(pos_raw.get("name", ""), max_len=40),
+            "bat_side": bat_side,
+            "pitch_hand": pitch_hand,
+            "age": season_age,
+            "active": bool(person.get("active", False)),
+            "current_team": current_team,
+        },
+        "regular_season": {
+            "teams": reg_teams,
+            "hitting": reg_hitting,
+            "pitching": reg_pitching,
+        },
+        "postseason": (
+            {
+                "teams": ps_teams,
+                "hitting": ps_hitting,
+                "pitching": ps_pitching,
+            }
+            if inc_ps
+            else None
+        ),
+    }
+
+    ttl = SHORT_CACHE_TTL_SECONDS if season < SEASON_YEAR else STANDINGS_CACHE_TTL_SECONDS
+    cache.set(cache_key, payload, ttl_seconds=ttl)
+    return payload

@@ -57,7 +57,7 @@ jobs:
                       init_res = await session.initialize()
                       assert init_res.server_info.name == "boxscore"
                       tools = (await session.list_tools()).tools
-                      assert len(tools) == 6
+                      assert len(tools) == 7
                       for t in tools:
                           assert t.annotations is not None
                           assert t.annotations.read_only_hint is True

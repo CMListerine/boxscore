@@ -16,6 +16,7 @@ A **local, personal-use** **CLI · MCP server · Agent Skill** package powered b
 - **Daily Highlight & Issue Game Analysis (`daily`)**: Automatically scores and ranks notable games—walk-offs, extra innings, comebacks, slugfests, shutouts/pitchers' duels, multi-homer performances, and Korean MLB player appearances—with side-by-side team takeaways.
 - **Full Game Boxscore (`game`)**: Complete batting/pitching boxscores, inning-by-inning linescores, detailed team takeaways, and fact-based scoring timelines (without republishing MLBAM play-by-play prose).
 - **Team Season Recaps (`team`)**: Look up any of the 30 MLB clubs by abbreviation (`LAD`, `SF`), English name (`Dodgers`), Korean name (`다저스`), or team ID (`119`) for season stats, top 6 hitters/pitchers, and recent game-by-game recap timelines.
+- **Player Season Stats (`player`)**: Fetch any MLB player's regular-season and postseason batting/pitching stats in a single hydrated API call by Korean name (`오타니`, `이정후`), English name (`Shohei Ohtani`), or MLB player ID (`660271`).
 - **Team Standings (`standings`)**: Division, Wild Card, and overall standings with AL/NL league filters.
 - **Individual Leaders (`leaders`)**: Hitting (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, etc.) and pitching (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`) leaderboards with single-category filtering.
 - **Short-TTL Local Cache (`cache`)**: Keeps a short-lived SQLite cache (max 24 hours) in your user cache directory (`~/.cache/boxscore/mlb_cache.sqlite3`) to minimize redundant API calls without permanent data archiving.
@@ -77,6 +78,10 @@ boxscore game 823164
 boxscore team SF --month 9 --limit 5
 boxscore team Dodgers
 
+# Individual player hitting & pitching stats (regular season + postseason)
+boxscore player "Shohei Ohtani" --season 2026
+boxscore player "Aaron Judge" --no-postseason
+
 # Standings (divisions / wildcard / overall / all)
 boxscore standings --view divisions
 boxscore standings --view wildcard --league NL
@@ -126,6 +131,7 @@ If installed locally, you can launch it even faster with `"command": "boxscore-m
 | `get_standings` | Read-Only | Division, Wild Card, and overall standings (AL/NL filterable) |
 | `get_leaders` | Read-Only | Hitting and pitching leaderboards (optional single-category filter) |
 | `get_team_recaps` | Read-Only | Team season record, top 6 hitters/pitchers, and recent/monthly game recap timeline |
+| `get_player_stats` | Read-Only | Player regular-season & postseason batting/pitching stats (Korean/English name or ID) |
 
 > **Security Note**: Every MCP tool declares `read_only_hint=True` and `destructive_hint=False`, operates strictly over local `stdio`, enforces fail-closed input validation, and never writes outside the short-TTL cache DB. See [SECURITY.md](./SECURITY.md) for the full threat model and vulnerability reporting process.
 

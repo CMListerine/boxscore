@@ -3,7 +3,7 @@
   "name": "io.github.CMListerine/boxscore",
   "title": "boxscore — 비공식 개인용 MLB 박스스코어 요점 정리 MCP",
   "description": "Unofficial personal local MCP for MLB boxscore recaps, Korean players, standings, and leaders.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "url": "https://github.com/CMListerine/boxscore",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "boxscore",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "transport": {
         "type": "stdio"
       },

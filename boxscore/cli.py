@@ -16,6 +16,7 @@ from boxscore.formatter import (
     format_game_detail_md,
     format_leaders_md,
     format_meta_md,
+    format_player_stats_md,
     format_standings_md,
     format_team_recaps_md,
 )
@@ -85,6 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_team.add_argument("--month", "-m", type=int, default=None, help="특정 월 필터 (3~10)")
     p_team.add_argument("--limit", "-n", type=int, default=10, help="최근 경기 수 (1~15, 기본: 10)")
     p_team.add_argument("--format", choices=("md", "json"), default="md", help="출력 형식 (기본: md)")
+
+    # player
+    p_player = subparsers.add_parser("player", help="특정 선수의 시즌 타자·투수 성적 조회 (정규시즌·포스트시즌)")
+    p_player.add_argument("player", nargs="+", help="선수명(오타니, 이정후, Shohei Ohtani) 또는 MLB 선수 ID(660271)")
+    p_player.add_argument("--season", "-s", type=int, default=SEASON_YEAR, help=f"시즌 연도 (기본: {SEASON_YEAR})")
+    p_player.add_argument("--no-postseason", action="store_true", help="포스트시즌 기록 제외")
+    p_player.add_argument("--refresh", "-r", action="store_true", help="로컬 캐시 무시하고 새로 조회")
+    p_player.add_argument("--format", choices=("md", "json"), default="md", help="출력 형식 (기본: md)")
 
     # cache
     p_cache = subparsers.add_parser("cache", help="로컬 단기 TTL 캐시 상태 확인 또는 초기화")
@@ -166,6 +175,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 limit=args.limit,
             )
             _emit(data, args.format, format_team_recaps_md)
+            return 0
+
+        if args.command == "player":
+            player_query = " ".join(args.player)
+            data = mlb_client.get_player_stats(
+                player=player_query,
+                season=args.season,
+                include_postseason=not args.no_postseason,
+                refresh=args.refresh,
+            )
+            _emit(data, args.format, format_player_stats_md)
             return 0
 
     except ValueError as exc:

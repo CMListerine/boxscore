@@ -14,6 +14,7 @@
 - **데일리 이슈 경기 분석 (`daily`)**: 끝내기, 연장전, 역전극, 화력 난타전, 완봉/투수전, 멀티홈런, 코리안 리거 출전 여부를 자동 점수화해 핵심 이슈 순으로 양 팀 요점을 정리합니다.
 - **단일 경기 풀 박스스코어 (`game`)**: 타자/투수 전체 박스스코어, 이닝별 라인스코어, 팀별 상세 요점, 순수 경기 수치 기반 한국어 득점 흐름을 제공합니다.
 - **팀별 시즌 리캡 (`team`)**: 팀 약어(`LAD`, `SF`), 한글명(`다저스`, `샌프란시스코`), 영문명(`Dodgers`), 팀 ID(`119`) 어느 것으로나 30개 구단의 시즌 성적, 핵심 타자/투수 TOP 6, 경기별 요점 타임라인을 조회합니다.
+- **선수별 시즌 성적 (`player`)**: 한글명(`오타니`, `이정후`), 영문명(`Shohei Ohtani`), 선수 ID(`660271`)로 특정 선수의 정규시즌·포스트시즌 타자/투수 성적을 단일 API 요청으로 빠르게 조회합니다.
 - **팀 순위 (`standings`)**: 지구별 / 와일드카드 / 전체 통합 순위 (AL/NL 필터 지원).
 - **개인 순위 (`leaders`)**: 타자(HR·AVG·RBI·OPS·H·SB 등) / 투수(ERA·W·SO·SV·WHIP·IP) 부문별 리더보드 (특정 부문 필터 지원).
 - **단기 TTL 로컬 캐시 (`cache`)**: 중복 API 요청을 줄이기 위해 사용자 캐시 폴더(`~/.cache/boxscore/mlb_cache.sqlite3`)에 최대 24시간 단기 캐시만 유지합니다.
@@ -75,6 +76,10 @@ boxscore game 823164
 boxscore team SF --month 9 --limit 5
 boxscore team 다저스
 
+# 특정 선수 시즌 타자·투수 성적 (정규시즌 + 포스트시즌)
+boxscore player 오타니 --season 2026
+boxscore player "Aaron Judge" --no-postseason
+
 # 팀 순위 (divisions / wildcard / overall / all)
 boxscore standings --view divisions
 boxscore standings --view wildcard --league NL
@@ -124,6 +129,7 @@ boxscore cache clear
 | `get_standings` | Read-Only | 지구별 / 와일드카드 / 통합 팀 순위 (AL/NL 필터) |
 | `get_leaders` | Read-Only | 타자 / 투수 개인 부문별 리더보드 (특정 부문 필터 지원) |
 | `get_team_recaps` | Read-Only | 특정 구단(약어·한글명·영문명·ID) 시즌 성적, 핵심 선수 TOP 6, 경기별 리캡 |
+| `get_player_stats` | Read-Only | 특정 선수(한글명·영문명·ID) 시즌 타자·투수 성적 (정규시즌·포스트시즌) |
 
 > **보안 안내**: 모든 MCP 도구에는 `read_only_hint=True` / `destructive_hint=False` 어노테이션이 적용되어 있으며, 실제 코드에서도 로컬 `stdio` 전용·엄격한 입력 검증(Fail-Closed)·읽기 전용 조회만 허용합니다. 자세한 위협 모델과 취약점 제보 절차는 [SECURITY.md](./SECURITY.md)를 참고하세요.
 

@@ -72,10 +72,12 @@ def test_mcp_server_registers_expected_tools() -> None:
         "get_standings",
         "get_leaders",
         "get_team_recaps",
+        "get_player_stats",
     }
     for t in tools:
         assert t.annotations is not None
         assert t.annotations.read_only_hint is True
+        assert t.annotations.destructive_hint is False
 
 
 def test_mcp_tool_call_get_meta(monkeypatch) -> None:

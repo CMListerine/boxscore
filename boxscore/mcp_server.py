@@ -24,6 +24,7 @@ from boxscore.formatter import (
     format_game_detail_md,
     format_leaders_md,
     format_meta_md,
+    format_player_stats_md,
     format_standings_md,
     format_team_recaps_md,
 )
@@ -49,7 +50,8 @@ SERVER_INSTRUCTIONS = (
     "모든 도구는 읽기 전용(read-only)이며 순수 경기 통계 수치 기반 한국어 요약만 반환합니다. "
     "MLBAM 공식 로고·선수 사진·영문 원문 중계 문장은 사용하지 않습니다. "
     "날짜를 생략하면 오늘 경기(정규 일정이 없으면 시즌 기본 경기일)를 자동 선택합니다. "
-    "팀 조회 시에는 팀 ID(119), 약어(LAD, SF), 한글명(다저스, 샌프란시스코), 영문명(Dodgers)을 모두 사용할 수 있습니다."
+    "팀 조회 시에는 팀 ID(119), 약어(LAD, SF), 한글명(다저스, 샌프란시스코), 영문명(Dodgers)을 모두 사용할 수 있으며, "
+    "선수 성적 조회(get_player_stats)는 한글명(오타니, 이정후), 영문명(Shohei Ohtani), 선수 ID(660271)를 모두 지원합니다."
 )
 
 mcp = MCPServer(
@@ -258,6 +260,41 @@ async def get_team_recaps(
     if output_format == "json":
         return _dump_json(data)
     return format_team_recaps_md(data)
+
+
+@mcp.tool(
+    title="선수별 시즌 타자·투수 성적 조회",
+    annotations=READ_ONLY_ANNOTATIONS,
+)
+async def get_player_stats(
+    player: str,
+    season: int = SEASON_YEAR,
+    include_postseason: bool = True,
+    refresh: bool = False,
+    output_format: Literal["markdown", "json"] = "markdown",
+) -> str:
+    """특정 MLB 선수의 시즌 타자·투수 성적(정규시즌 및 선택적 포스트시즌)을 단발 호출로 조회합니다.
+
+    Args:
+        player: 선수 식별자 — 주요 한글명(오타니, 이정후, 애런 저지), 영문명(Shohei Ohtani, Aaron Judge), MLB 선수 ID(660271) 지원.
+        season: 시즌 연도 (2020~2035, 기본값 2026).
+        include_postseason: True(기본)이면 포스트시즌 성적도 함께 조회합니다.
+        refresh: True이면 로컬 단기 캐시를 건너뛰고 최신 데이터를 다시 조회합니다 (30초 쿨다운 적용).
+        output_format: 'markdown'(기본, 토큰 효율적) 또는 'json'.
+    """
+    validated_player = validate_text_len("player", player, 80)
+    validated_season = validate_season(season)
+    data = await _call_service(
+        "get_player_stats",
+        mlb_client.get_player_stats,
+        validated_player,
+        validated_season,
+        bool(include_postseason),
+        bool(refresh),
+    )
+    if output_format == "json":
+        return _dump_json(data)
+    return format_player_stats_md(data)
 
 
 def main() -> None:

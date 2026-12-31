@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "boxscore"
-version = "0.1.0"
+version = "0.2.0"
 description = "비공식 개인용 메이저리그(MLB) 박스스코어 요점 정리 CLI 및 MCP 서버 (MLB-StatsAPI 기반)"
 readme = "README.md"
 license = "GPL-3.0-or-later"

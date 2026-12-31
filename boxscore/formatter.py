@@ -454,3 +454,97 @@ def format_team_recaps_md(data: dict[str, Any]) -> str:
             lines.append(f"  - [{_md(b['category'])}] {_line(b['text'])}")
 
     return "\n".join(lines)
+
+
+def _format_handedness_ko(pitch_hand: str, bat_side: str) -> str:
+    p_map = {"R": "우투", "L": "좌투", "S": "양투"}
+    b_map = {"R": "우타", "L": "좌타", "S": "양타"}
+    p_ko = p_map.get(pitch_hand.upper(), "")
+    b_ko = b_map.get(bat_side.upper(), "")
+    return f"{p_ko}{b_ko}" if (p_ko or b_ko) else "-"
+
+
+def _format_hitting_table(h: dict[str, Any]) -> list[str]:
+    return [
+        "| 항목 | 기록 | 항목 | 기록 |",
+        "|---|---:|---|---:|",
+        f"| 출전 경기 (G) | **{h['g']}** | 타율 (AVG) | **{_md(h['avg'])}** |",
+        f"| 타석 (PA) / 타수 (AB) | {h['pa']} / {h['ab']} | 출루율 (OBP) | **{_md(h['obp'])}** |",
+        f"| 안타 (H) | **{h['h']}** | 장타율 (SLG) | **{_md(h['slg'])}** |",
+        f"| 2루타 / 3루타 | {h['doubles']} / {h['triples']} | **OPS** | **{_md(h['ops'])}** |",
+        f"| **홈런 (HR)** | **{h['hr']}** | 총루타 (TB) / BABIP | {h['tb']} / {_md(h['babip'])} |",
+        f"| **타점 (RBI)** / 득점 (R) | **{h['rbi']}** / {h['r']} | 볼넷 (BB) / 고의사구 | {h['bb']} / {h['ibb']} |",
+        f"| 도루 (SB) / 실패 (CS) | {h['sb']} / {h['cs']} ({_md(h['sb_pct'])}) | 삼진 (SO) / 사구 (HBP) | {h['so']} / {h['hbp']} |",
+    ]
+
+
+def _format_pitching_table(p: dict[str, Any]) -> list[str]:
+    sv_hld = f"{p['sv']}SV / {p['hld']}HLD" if (p["sv"] or p["hld"]) else f"완투 {p['cg']} / 완봉 {p['sho']}"
+    sv_label = "세이브 / 홀드" if (p["sv"] or p["hld"]) else "완투 / 완봉"
+    return [
+        "| 항목 | 기록 | 항목 | 기록 |",
+        "|---|---:|---|---:|",
+        f"| 등판 (G) / 선발 (GS) | **{p['g']} / {p['gs']}** | **평균자책점 (ERA)** | **{_md(p['era'])}** |",
+        f"| **승-패 (W-L)** | **{p['w']}승 {p['l']}패** ({_md(p['win_pct'])}) | **WHIP** | **{_md(p['whip'])}** |",
+        f"| **투구 이닝 (IP)** | **{_md(p['ip'])}** | 피안타율 (BAA) / 피OPS | **{_md(p['baa'])}** / {_md(p['ops'])} |",
+        f"| **탈삼진 (SO)** / 볼넷 (BB) | **{p['so']}** / {p['bb']} | K/9 / BB/9 / K/BB | {_md(p['k_per_9'])} / {_md(p['bb_per_9'])} / {_md(p['k_bb'])} |",
+        f"| 피안타 (H) / 피홈런 (HR) | {p['h']} / {p['hr']} | H/9 / HR/9 | {_md(p['h_per_9'])} / {_md(p['hr_per_9'])} |",
+        f"| 실점 (R) / 자책점 (ER) | {p['r']} / {p['er']} | {sv_label} | {sv_hld} |",
+        f"| 투구수 / 스트라이크율 | {p['pitches']}구 / {_md(p['strike_pct'])} | 이닝당 투구수 | {_md(p['pitches_per_ip'])}구 |",
+    ]
+
+
+def format_player_stats_md(data: dict[str, Any]) -> str:
+    season = data.get("season", "")
+    pl = data["player"]
+    ko_mark = " 🇰🇷" if pl.get("is_korean") else ""
+    if pl.get("name_ko"):
+        title_name = f"{_md(pl['name_ko'])} ({_md(pl['full_name'])}){ko_mark}"
+    else:
+        title_name = _md(pl["full_name"])
+
+    reg = data.get("regular_season") or {}
+    teams = reg.get("teams") or []
+    if teams:
+        team_str = " / ".join(f"{_md(t['name_ko'])} (`{_md(t['abbr'])}`)" for t in teams)
+    elif pl.get("current_team"):
+        ct = pl["current_team"]
+        team_str = f"{_md(ct['name_ko'])} (`{_md(ct['abbr'])}`)"
+    else:
+        team_str = "-"
+
+    num_str = f"#{_md(pl['primary_number'])}" if pl.get("primary_number") else "-"
+    pos_str = _md(pl.get("position") or "-")
+    hand_str = _format_handedness_ko(str(pl.get("pitch_hand", "")), str(pl.get("bat_side", "")))
+    age_str = f"{pl['age']}세" if pl.get("age") is not None else "-"
+
+    lines: list[str] = [
+        f"# {title_name} — {season} 시즌 성적",
+        "",
+        f"- **소속**: {team_str} · **등번호**: {num_str} · **포지션**: {pos_str} · **투타**: {hand_str} · **나이**: {age_str} · **ID**: `{pl['person_id']}`",
+    ]
+
+    reg_h = reg.get("hitting")
+    reg_p = reg.get("pitching")
+
+    if reg_h:
+        lines.extend(["", f"## {season} 정규시즌 타자 성적", *_format_hitting_table(reg_h)])
+    if reg_p:
+        lines.extend(["", f"## {season} 정규시즌 투수 성적", *_format_pitching_table(reg_p)])
+    if not reg_h and not reg_p:
+        lines.extend(["", f"## {season} 정규시즌 성적", "- 해당 시즌 정규시즌 출전 기록이 없습니다."])
+
+    ps = data.get("postseason")
+    if ps is not None:
+        ps_h = ps.get("hitting")
+        ps_p = ps.get("pitching")
+        if ps_h or ps_p:
+            lines.extend(["", f"## {season} 포스트시즌 성적"])
+            if ps_h:
+                lines.extend(["", "### 포스트시즌 타자", *_format_hitting_table(ps_h)])
+            if ps_p:
+                lines.extend(["", "### 포스트시즌 투수", *_format_pitching_table(ps_p)])
+        else:
+            lines.extend(["", f"## {season} 포스트시즌 성적", "- 포스트시즌 출전 기록 없음"])
+
+    return "\n".join(lines)

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from typing import Any
 
 
@@ -157,6 +158,222 @@ KOREAN_PLAYERS: dict[int, str] = {
     678225: "배지환",
     823550: "송성문",
     808970: "고우석",
+}
+
+# 자주 조회되는 주요 MLB 선수 한글/영문 별칭 -> MLB personId 매핑 (API 검색 왕복 생략용)
+PLAYER_ALIASES: dict[str, int] = {
+    # 코리안 리거 영문/한글 변형
+    "junghoolee": 808982,
+    "leejunghoo": 808982,
+    "haseongkim": 673490,
+    "kimhaseong": 673490,
+    "hyeseongkim": 808975,
+    "kimhyeseong": 808975,
+    "jihwanbae": 678225,
+    "baejihwan": 678225,
+    "sungmunsong": 823550,
+    "songsungmun": 823550,
+    "woosukgo": 808970,
+    "gowoosuk": 808970,
+    # 주요 MLB 스타 (검증된 MLB Stats API personId)
+    "오타니": 660271,
+    "오타니쇼헤이": 660271,
+    "쇼헤이오타니": 660271,
+    "ohtani": 660271,
+    "shoheiohtani": 660271,
+    "저지": 592450,
+    "애런저지": 592450,
+    "아론저지": 592450,
+    "judge": 592450,
+    "aaronjudge": 592450,
+    "소토": 665742,
+    "후안소토": 665742,
+    "soto": 665742,
+    "juansoto": 665742,
+    "베츠": 605141,
+    "무키베츠": 605141,
+    "betts": 605141,
+    "mookiebetts": 605141,
+    "프리먼": 518692,
+    "프레디프리먼": 518692,
+    "freeman": 518692,
+    "freddiefreeman": 518692,
+    "야마모토": 808967,
+    "야마모토요시노부": 808967,
+    "yamamoto": 808967,
+    "yoshinobuyamamoto": 808967,
+    "이마나가": 684007,
+    "이마나가쇼타": 684007,
+    "imanaga": 684007,
+    "shotaimanaga": 684007,
+    "다르빗슈": 506433,
+    "다르빗슈유": 506433,
+    "darvish": 506433,
+    "yudarvish": 506433,
+    "사사키": 808963,
+    "사사키로키": 808963,
+    "sasaki": 808963,
+    "rokisasaki": 808963,
+    "스즈키세이야": 673548,
+    "세이야": 673548,
+    "seiyasuzuki": 673548,
+    "요시다": 807799,
+    "요시다마사타카": 807799,
+    "masatakayoshida": 807799,
+    "센가": 673540,
+    "센가코다이": 673540,
+    "senga": 673540,
+    "kodaisenga": 673540,
+    "스킨스": 694973,
+    "폴스킨스": 694973,
+    "skenes": 694973,
+    "paulskenes": 694973,
+    "스쿠발": 669373,
+    "타릭스쿠발": 669373,
+    "skubal": 669373,
+    "tarikskubal": 669373,
+    "스넬": 605483,
+    "블레이크스넬": 605483,
+    "snell": 605483,
+    "blakesnell": 605483,
+    "트라우트": 545361,
+    "마이크트라우트": 545361,
+    "trout": 545361,
+    "miketrout": 545361,
+    "하퍼": 547180,
+    "브라이스하퍼": 547180,
+    "harper": 547180,
+    "bryceharper": 547180,
+    "아쿠냐": 660670,
+    "로날드아쿠냐": 660670,
+    "acuna": 660670,
+    "ronaldacuna": 660670,
+    "ronaldacunajr": 660670,
+    "타티스": 665487,
+    "페르난도타티스": 665487,
+    "tatis": 665487,
+    "fernandotatis": 665487,
+    "fernandotatisjr": 665487,
+    "마차도": 592518,
+    "매니마차도": 592518,
+    "machado": 592518,
+    "mannymachado": 592518,
+    "린도어": 596019,
+    "프란시스코린도어": 596019,
+    "lindor": 596019,
+    "franciscolindor": 596019,
+    "위트": 677951,
+    "바비위트": 677951,
+    "바비위트주니어": 677951,
+    "bobbywitt": 677951,
+    "bobbywittjr": 677951,
+    "헨더슨": 683002,
+    "거너헨더슨": 683002,
+    "gunnarhenderson": 683002,
+    "게레로": 665489,
+    "블라디미르게레로": 665489,
+    "블라디미르게레로주니어": 665489,
+    "vladimirguerrero": 665489,
+    "vladimirguerrerojr": 665489,
+    "알바레즈": 670541,
+    "요르단알바레즈": 670541,
+    "yordanalvarez": 670541,
+    "라미레즈": 608070,
+    "호세라미레즈": 608070,
+    "joseramirez": 608070,
+    "콜": 543037,
+    "게릿콜": 543037,
+    "gerritcole": 543037,
+    "디그롬": 594798,
+    "제이콥디그롬": 594798,
+    "degrom": 594798,
+    "jacobdegrom": 594798,
+    "휠러": 554430,
+    "잭휠러": 554430,
+    "zackwheeler": 554430,
+    "세일": 519242,
+    "크리스세일": 519242,
+    "chrissale": 519242,
+    "번스": 669203,
+    "코빈번스": 669203,
+    "corbinburnes": 669203,
+    "프리드": 608331,
+    "맥스프리드": 608331,
+    "maxfried": 608331,
+    "글래스나우": 607192,
+    "타일러글래스나우": 607192,
+    "glasnow": 607192,
+    "tylerglasnow": 607192,
+    "커쇼": 477132,
+    "클레이튼커쇼": 477132,
+    "kershaw": 477132,
+    "claytonkershaw": 477132,
+    "델라크루즈": 682829,
+    "엘리델라크루즈": 682829,
+    "ellydelacruz": 682829,
+    "터커": 663656,
+    "카일터커": 663656,
+    "kyletucker": 663656,
+    "알론소": 624413,
+    "피트알론소": 624413,
+    "petealonso": 624413,
+    "시거": 608369,
+    "코리시거": 608369,
+    "coreyseager": 608369,
+    "캐롤": 682998,
+    "코빈캐롤": 682998,
+    "corbincarroll": 682998,
+    "훌리오로드리게스": 677594,
+    "juliorodriguez": 677594,
+    "롤리": 663728,
+    "칼롤리": 663728,
+    "calraleigh": 663728,
+}
+
+# 한국어 표기 지원 (코리안 리거 외 주요 스타 포함)
+PLAYER_KO_NAMES: dict[int, str] = {
+    **KOREAN_PLAYERS,
+    660271: "오타니 쇼헤이",
+    592450: "애런 저지",
+    665742: "후안 소토",
+    605141: "무키 베츠",
+    518692: "프레디 프리먼",
+    808967: "야마모토 요시노부",
+    684007: "이마나가 쇼타",
+    506433: "다르빗슈 유",
+    808963: "사사키 로키",
+    673548: "스즈키 세이야",
+    807799: "요시다 마사타카",
+    673540: "센가 코다이",
+    694973: "폴 스킨스",
+    669373: "타릭 스쿠발",
+    605483: "블레이크 스넬",
+    545361: "마이크 트라우트",
+    547180: "브라이스 하퍼",
+    660670: "로날드 아쿠냐 주니어",
+    665487: "페르난도 타티스 주니어",
+    592518: "매니 마차도",
+    596019: "프란시스코 린도어",
+    677951: "바비 위트 주니어",
+    683002: "거너 헨더슨",
+    665489: "블라디미르 게레로 주니어",
+    670541: "요르단 알바레즈",
+    608070: "호세 라미레즈",
+    543037: "게릿 콜",
+    594798: "제이콥 디그롬",
+    554430: "잭 휠러",
+    519242: "크리스 세일",
+    669203: "코빈 번스",
+    608331: "맥스 프리드",
+    607192: "타일러 글래스나우",
+    477132: "클레이튼 커쇼",
+    682829: "엘리 데 라 크루즈",
+    663656: "카일 터커",
+    624413: "피트 알론소",
+    608369: "코리 시거",
+    682998: "코빈 캐롤",
+    677594: "훌리오 로드리게스",
+    663728: "칼 롤리",
 }
 
 HITTING_LEADER_CATEGORIES = [
@@ -313,3 +530,54 @@ def resolve_leader_category(category: str | None, group: str = "hitting") -> dic
 
     available = ", ".join(f"{c['abbr']}({c['label']})" for c in cats)
     raise ValueError(f"'{category}'는 {group} 부문에 없는 항목입니다. 가능 항목: {available}")
+
+
+def strip_accents(text: str) -> str:
+    """라틴 발음 구별 기호(ñ, é, í 등)를 제거하고 한글은 NFC 완성형으로 정규화해 소문자 반환."""
+    stripped = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
+    )
+    return unicodedata.normalize("NFC", stripped).lower()
+
+
+def resolve_known_player_id(player: int | str) -> int | None:
+    """정수 ID, 숫자 문자열, 코리안 리거, 주요 선수 한글/영문 별칭을 MLB personId로 즉시 변환.
+
+    정적 매핑에 없는 영문 이름 등은 None을 반환해 상위 서비스가 API 검색을 수행하도록 위임합니다.
+    """
+    if isinstance(player, bool):
+        raise ValueError(f"유효하지 않은 선수 식별자입니다: {player}")
+    if isinstance(player, int):
+        if 1 <= player <= 99_999_999:
+            return player
+        raise ValueError(f"유효하지 않은 MLB 선수 ID입니다: {player}")
+
+    raw = str(player or "").strip()
+    if not raw:
+        raise ValueError("선수 이름(예: 오타니, 이정후, Aaron Judge) 또는 선수 ID(예: 660271)를 입력하세요.")
+
+    if raw.isdigit():
+        pid = int(raw)
+        if 1 <= pid <= 99_999_999:
+            return pid
+        raise ValueError(f"유효하지 않은 MLB 선수 ID입니다: {pid}")
+
+    # 한글 끝의 '선수' 접미사 허용 (예: '오타니 선수' -> '오타니')
+    cleaned = raw
+    if cleaned.endswith("선수") and len(cleaned) > 2:
+        cleaned = cleaned[:-2].strip()
+
+    compact = strip_accents(cleaned).replace(" ", "").replace("-", "").replace(".", "").replace("'", "")
+    if not compact:
+        raise ValueError("선수 이름 또는 선수 ID를 입력하세요.")
+
+    # 1) 코리안 리거 한글명 매칭
+    for pid, ko_name in KOREAN_PLAYERS.items():
+        if compact == ko_name.replace(" ", ""):
+            return pid
+
+    # 2) 주요 선수 한글/영문 별칭 매칭
+    if compact in PLAYER_ALIASES:
+        return PLAYER_ALIASES[compact]
+
+    return None

@@ -16,6 +16,7 @@ Paket **CLI · MCP Server · Agent Skill lokal untuk penggunaan pribadi** berbas
 - **Analisis Pertandingan Sorotan Harian (`daily`)**: Memberi skor dan mengurutkan pertandingan penting secara otomatis—walk-off, extra innings, comeback, hujan skor, shutout/duel pitcher, multi-home run, serta penampilan pemain Korea di MLB—lengkap dengan poin utama kedua tim.
 - **Boxscore Lengkap per Pertandingan (`game`)**: Statistik lengkap batter/pitcher, linescore per inning, ringkasan detail kedua tim, serta lini masa skor berbasis fakta statistik (tanpa menerbitkan ulang teks narasi bahasa Inggris MLBAM).
 - **Rekap Musiman per Tim (`team`)**: Cari 30 klub MLB menggunakan singkatan (`LAD`, `SF`), nama Inggris (`Dodgers`), nama Korea (`다저스`), atau ID tim (`119`) untuk melihat klasemen musim, TOP 6 batter/pitcher utama, dan lini masa rekap pertandingan terbaru.
+- **Statistik Musiman Pemain (`player`)**: Ambil statistik memukul dan melempar (musim reguler & postseason) pemain MLB mana pun melalui nama Korea (`오타니`), nama Inggris (`Shohei Ohtani`), atau MLB Player ID (`660271`) dalam satu panggilan API.
 - **Klasemen Tim (`standings`)**: Klasemen divisi, Wild Card, dan keseluruhan liga (mendukung filter AL/NL).
 - **Peringkat Pemimpin Statistik Individu (`leaders`)**: Papan peringkat batter (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, dll.) dan pitcher (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`) dengan filter per kategori.
 - **Cache Lokal TTL Singkat (`cache`)**: Menyimpan cache SQLite jangka pendek (maksimal 24 jam) di direktori cache pengguna (`~/.cache/boxscore/mlb_cache.sqlite3`) untuk mengurangi permintaan API berulang tanpa pengarsipan data permanen.
@@ -77,6 +78,10 @@ boxscore game 823164
 boxscore team SF --month 9 --limit 5
 boxscore team Dodgers
 
+# Statistik memukul & melempar pemain (musim reguler + postseason)
+boxscore player "Shohei Ohtani" --season 2026
+boxscore player "Aaron Judge" --no-postseason
+
 # Klasemen tim (divisions / wildcard / overall / all)
 boxscore standings --view divisions
 boxscore standings --view wildcard --league NL
@@ -126,6 +131,7 @@ Jika sudah terinstal secara lokal, Anda dapat menjalankannya lebih cepat dengan 
 | `get_standings` | Read-Only | Klasemen divisi, Wild Card, dan keseluruhan (dapat difilter AL/NL) |
 | `get_leaders` | Read-Only | Papan peringkat individu batter dan pitcher (filter satu kategori opsional) |
 | `get_team_recaps` | Read-Only | Rekor musim tim, TOP 6 batter/pitcher, dan lini masa rekap pertandingan terbaru/bulanan |
+| `get_player_stats` | Read-Only | Statistik batter/pitcher musim reguler & postseason pemain (nama Inggris/Korea atau ID) |
 
 > **Catatan Keamanan**: Seluruh alat MCP memiliki anotasi `read_only_hint=True` dan `destructive_hint=False`, berjalan eksklusif melalui `stdio` lokal, menerapkan validasi input ketat (Fail-Closed), dan tidak menulis file di luar basis data cache TTL singkat. Lihat [SECURITY.md](./SECURITY.md) untuk model ancaman dan prosedur pelaporan kerentanan.
 

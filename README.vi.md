@@ -16,6 +16,7 @@ Gói **CLI · MCP Server · Agent Skill chạy cục bộ dành cho cá nhân** 
 - **Phân tích trận cầu tâm điểm hàng ngày (`daily`)**: Tự động chấm điểm và xếp hạng các trận đáng chú ý—walk-off, hiệp phụ (extra innings), lội ngược dòng, mưa điểm số, trận giữ sạch lưới/đấu tay đôi giữa các pitcher, nhiều home run và các trận có cầu thủ Hàn Quốc thi đấu—kèm tóm tắt riêng cho cả hai đội.
 - **Boxscore chi tiết từng trận (`game`)**: Bảng thống kê đầy đủ batter/pitcher, điểm từng hiệp, tóm tắt chi tiết hai đội và dòng thời gian ghi điểm dựa trên số liệu thực tế (không đăng lại văn bản tường thuật tiếng Anh của MLBAM).
 - **Tổng hợp mùa giải theo đội (`team`)**: Tra cứu toàn bộ 30 đội MLB bằng mã viết tắt (`LAD`, `SF`), tên tiếng Anh (`Dodgers`), tên tiếng Hàn (`다저스`) hoặc Team ID (`119`) để xem thành tích mùa giải, TOP 6 batter/pitcher nổi bật và chuỗi tóm tắt các trận gần đây.
+- **Thống kê mùa giải theo cầu thủ (`player`)**: Tra cứu chỉ số đánh bóng và ném bóng (mùa giải chính & postseason) của bất kỳ cầu thủ MLB nào bằng tên tiếng Hàn (`오타니`), tên tiếng Anh (`Shohei Ohtani`) hoặc MLB Player ID (`660271`) chỉ trong một lần gọi API.
 - **Bảng xếp hạng đội (`standings`)**: Xếp hạng theo khu vực (Division), Wild Card và bảng tổng sắp (hỗ trợ lọc AL/NL).
 - **Bảng xếp hạng cá nhân (`leaders`)**: Dẫn đầu các chỉ số batter (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, v.v.) và pitcher (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`), hỗ trợ lọc từng hạng mục riêng lẻ.
 - **Bộ nhớ đệm cục bộ TTL ngắn (`cache`)**: Lưu cache SQLite ngắn hạn (tối đa 24 giờ) tại thư mục cache người dùng (`~/.cache/boxscore/mlb_cache.sqlite3`) nhằm giảm gọi API trùng lặp mà không lưu trữ dữ liệu vĩnh viễn.
@@ -77,6 +78,10 @@ boxscore game 823164
 boxscore team SF --month 9 --limit 5
 boxscore team Dodgers
 
+# Thống kê batter & pitcher theo mùa của một cầu thủ (mùa chính + postseason)
+boxscore player "Shohei Ohtani" --season 2026
+boxscore player "Aaron Judge" --no-postseason
+
 # Bảng xếp hạng (divisions / wildcard / overall / all)
 boxscore standings --view divisions
 boxscore standings --view wildcard --league NL
@@ -126,6 +131,7 @@ Nếu đã cài đặt cục bộ, bạn có thể dùng `"command": "boxscore-m
 | `get_standings` | Read-Only | Bảng xếp hạng theo khu vực, Wild Card và tổng sắp (lọc AL/NL) |
 | `get_leaders` | Read-Only | Bảng xếp hạng chỉ số cá nhân batter và pitcher (hỗ trợ lọc một chỉ số) |
 | `get_team_recaps` | Read-Only | Thành tích đội bóng, TOP 6 batter/pitcher và tóm tắt các trận gần đây/theo tháng |
+| `get_player_stats` | Read-Only | Thống kê batter/pitcher mùa chính & postseason của cầu thủ (tên tiếng Anh/Hàn hoặc ID) |
 
 > **Lưu ý bảo mật**: Mọi công cụ MCP đều gắn `read_only_hint=True` và `destructive_hint=False`, chỉ chạy qua `stdio` cục bộ, kiểm tra đầu vào nghiêm ngặt theo nguyên tắc Fail-Closed và không ghi tệp nào ngoài DB cache TTL ngắn. Xem chi tiết mô hình bảo mật tại [SECURITY.md](./SECURITY.md).
 
