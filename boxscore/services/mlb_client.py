@@ -1,9 +1,12 @@
-"""toddrob99/MLB-StatsAPI 래퍼 서비스 — 보수적 동시성(non-bulk) + 단기 TTL 캐시."""
+"""toddrob99/MLB-StatsAPI 래퍼 서비스 — HTTP 타임아웃, 보수적 동시성(non-bulk), refresh 쿨다운 및 단기 TTL 캐시."""
 
 from __future__ import annotations
 
+import atexit
 import datetime
-import re
+import functools
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -14,6 +17,7 @@ from boxscore.core.constants import (
     DEFAULT_FALLBACK_DATE,
     DIVISION_META,
     DIVISION_ORDER,
+    FACTUAL_BOX_INFO_LABELS,
     HITTING_LEADER_CATEGORIES,
     KOREAN_PLAYERS,
     LEGAL_NOTICE,
@@ -30,20 +34,125 @@ from boxscore.core.constants import (
     resolve_leader_category,
     resolve_team_id,
 )
-from boxscore.services.summarizer import FINAL_STATUSES, analyze_game, format_full_boxscore
+from boxscore.core.sanitize import (
+    sanitize_text,
+    validate_date_str,
+    validate_game_id,
+    validate_int_range,
+    validate_season,
+    validate_text_len,
+)
+from boxscore.services.summarizer import (
+    FINAL_STATUSES,
+    analyze_game,
+    classify_scoring_event_ko,
+    format_full_boxscore,
+)
+
+# 모든 MLB Stats API HTTP 호출에 강제 적용할 (connect, read) 타임아웃(초)
+DEFAULT_HTTP_TIMEOUT: tuple[int, int] = (5, 15)
+# refresh=True 반복 호출 시 최소 쿨다운(초) — non-bulk 원칙 및 자가 과부하 방지
+REFRESH_COOLDOWN_SECONDS = 30
 
 # 보수적 동시성 제한 (non-bulk 이용 원칙 준수)
-_EXECUTOR = ThreadPoolExecutor(max_workers=4)
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="boxscore-mlb")
+atexit.register(_EXECUTOR.shutdown, wait=False)
+
+_REFRESH_LOCK = threading.Lock()
+_LAST_REFRESH_AT: dict[str, float] = {}
 
 
-def _validate_date(date_str: str) -> str:
-    s = date_str.strip()
-    if not _DATE_RE.match(s):
-        raise ValueError(f"날짜 형식은 YYYY-MM-DD여야 합니다 (입력값: '{date_str}').")
-    # 유효한 달력 날짜인지 검증
-    datetime.date.fromisoformat(s)
-    return s
+def _install_statsapi_timeout() -> None:
+    """statsapi.get()에 기본 HTTP 타임아웃(5s connect / 15s read)을 멱등적으로 주입."""
+    if getattr(statsapi.get, "_boxscore_timeout_wrapped", False):
+        return
+    orig_get = statsapi.get
+
+    @functools.wraps(orig_get)
+    def _timed_get(endpoint: str, params: dict[str, Any] | None = None, force: bool = False, *, request_kwargs: dict[str, Any] | None = None) -> Any:
+        merged_kwargs: dict[str, Any] = {"timeout": DEFAULT_HTTP_TIMEOUT}
+        if request_kwargs:
+            merged_kwargs.update(request_kwargs)
+        return orig_get(endpoint, params or {}, force=force, request_kwargs=merged_kwargs)
+
+    setattr(_timed_get, "_boxscore_timeout_wrapped", True)
+    statsapi.get = _timed_get
+
+
+_install_statsapi_timeout()
+
+
+def _should_bypass_cache(cache_key: str, refresh: bool) -> bool:
+    """refresh=True라도 쿨다운(30초) 내 반복 강제 갱신은 차단해 캐시를 재사용."""
+    if not refresh:
+        return False
+    now = time.monotonic()
+    with _REFRESH_LOCK:
+        last = _LAST_REFRESH_AT.get(cache_key)
+        if last is not None and (now - last) < REFRESH_COOLDOWN_SECONDS:
+            return False
+        _LAST_REFRESH_AT[cache_key] = now
+        # 메모리 누적 방지: 오래된 타임스탬프 정리
+        if len(_LAST_REFRESH_AT) > 256:
+            cutoff = now - REFRESH_COOLDOWN_SECONDS * 2
+            for k in [k for k, ts in _LAST_REFRESH_AT.items() if ts < cutoff]:
+                _LAST_REFRESH_AT.pop(k, None)
+        return True
+
+
+def _sanitize_box_for_cache(box: dict[str, Any] | None) -> dict[str, Any] | None:
+    """디스크 캐시 전 허용된 사실 경기 정보만 남기고 비허용 서술형 노트 제거."""
+    if not isinstance(box, dict):
+        return None
+    sanitized = dict(box)
+    raw_info = box.get("gameBoxInfo")
+    if isinstance(raw_info, list):
+        sanitized["gameBoxInfo"] = [
+            {"label": item["label"], "value": sanitize_text(item.get("value"), max_len=100)}
+            for item in raw_info
+            if isinstance(item, dict) and item.get("label") in FACTUAL_BOX_INFO_LABELS and item.get("value")
+        ]
+    return sanitized
+
+
+def _sanitize_scoring_for_cache(scoring: dict[str, Any] | None) -> dict[str, Any] | None:
+    """디스크 캐시 전 MLBAM 영문 원문 중계 문장(description)을 제거하고 한국어 사실 분류만 보존."""
+    if not isinstance(scoring, dict):
+        return None
+    raw_plays = scoring.get("plays") or []
+    cleaned_plays: list[dict[str, Any]] = []
+    prev_away = 0
+    prev_home = 0
+    for play in raw_plays:
+        if not isinstance(play, dict):
+            continue
+        res = play.get("result") or {}
+        abt = play.get("about") or {}
+        try:
+            a_sc = int(res.get("awayScore", prev_away))
+        except (ValueError, TypeError):
+            a_sc = prev_away
+        try:
+            h_sc = int(res.get("homeScore", prev_home))
+        except (ValueError, TypeError):
+            h_sc = prev_home
+        runs_added = max(1, (a_sc - prev_away) + (h_sc - prev_home))
+        event_ko = classify_scoring_event_ko(str(res.get("description", "")), runs_added)
+        cleaned_plays.append(
+            {
+                "about": {
+                    "inning": abt.get("inning"),
+                    "halfInning": abt.get("halfInning", ""),
+                },
+                "result": {
+                    "awayScore": a_sc,
+                    "homeScore": h_sc,
+                    "event_ko": event_ko,
+                },
+            }
+        )
+        prev_away, prev_home = a_sc, h_sc
+    return {"plays": cleaned_plays}
 
 
 def _fetch_schedule_with_linescores(date_str: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
@@ -66,31 +175,35 @@ def _fetch_schedule_with_linescores(date_str: str) -> tuple[list[dict[str, Any]]
 
 
 def _fetch_game_artifacts(game_id: int, is_final: bool) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """단일 경기의 boxscore_data와 game_scoring_play_data를 단기 TTL 캐시 우선 조회."""
+    """단일 경기의 정제된 boxscore와 scoring(원문 문장 제외)을 단기 TTL 캐시 우선 조회."""
     cache_key = f"game_raw:{game_id}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached.get("box"), cached.get("scoring")
 
-    box: dict[str, Any] | None = None
-    scoring: dict[str, Any] | None = None
+    raw_box: dict[str, Any] | None = None
+    raw_scoring: dict[str, Any] | None = None
     try:
-        box = statsapi.boxscore_data(game_id)
+        raw_box = statsapi.boxscore_data(game_id)
     except Exception:
-        box = None
+        raw_box = None
     try:
-        scoring = statsapi.game_scoring_play_data(game_id)
+        raw_scoring = statsapi.game_scoring_play_data(game_id)
     except Exception:
-        scoring = None
+        raw_scoring = None
 
-    if box is not None or scoring is not None:
+    clean_box = _sanitize_box_for_cache(raw_box)
+    clean_scoring = _sanitize_scoring_for_cache(raw_scoring)
+
+    if clean_box is not None or clean_scoring is not None:
         ttl = SHORT_CACHE_TTL_SECONDS if is_final else LIVE_CACHE_TTL_SECONDS
-        cache.set(cache_key, {"box": box, "scoring": scoring}, ttl_seconds=ttl)
-    return box, scoring
+        cache.set(cache_key, {"box": clean_box, "scoring": clean_scoring}, ttl_seconds=ttl)
+    return clean_box, clean_scoring
 
 
 def _get_active_season_dates(season: int = SEASON_YEAR) -> list[str]:
     """해당 시즌 경기가 있는 날짜 목록(정렬됨)을 단기 캐시."""
+    season = validate_season(season)
     cache_key = f"season_dates:{season}"
     cached = cache.get(cache_key)
     if cached is not None:
@@ -183,11 +296,11 @@ def get_daily_summary(
         target_date = meta["default_date"]
         resolved_note = meta["default_date_note"]
     else:
-        target_date = _validate_date(date_str)
+        target_date = validate_date_str(date_str)
 
     cache_key = f"daily_summary:{target_date}"
     payload: dict[str, Any] | None = None
-    if not refresh:
+    if not _should_bypass_cache(cache_key, refresh):
         payload = cache.get(cache_key)
 
     if payload is None:
@@ -304,6 +417,7 @@ def get_daily_summary(
 
 def get_game_detail(game_id: int) -> dict[str, Any]:
     """단일 경기의 전체 박스스코어, 라인스코어, 사실 기반 한국어 득점 흐름 및 팀별 요점 반환."""
+    game_id = validate_game_id(game_id)
     cache_key = f"game_detail:{game_id}"
     cached = cache.get(cache_key)
     if cached is not None:
@@ -336,9 +450,10 @@ def get_standings(
     refresh: bool = False,
 ) -> dict[str, Any]:
     """시즌 지구별 / 와일드카드 / 전체 순위 데이터 조회."""
+    season = validate_season(season)
     cache_key = f"standings:{season}"
     base: dict[str, Any] | None = None
-    if not refresh:
+    if not _should_bypass_cache(cache_key, refresh):
         base = cache.get(cache_key)
 
     if base is None:
@@ -362,7 +477,11 @@ def get_standings(
             for tr in rec.get("teamRecords", []):
                 team = tr.get("team", {})
                 tid = team.get("id")
-                meta = get_team_meta(tid, team.get("name", ""), team.get("abbreviation", ""))
+                meta = get_team_meta(
+                    tid,
+                    sanitize_text(team.get("name", ""), max_len=60),
+                    sanitize_text(team.get("abbreviation", ""), max_len=10),
+                )
                 splits = {
                     s.get("type"): f"{s.get('wins', 0)}-{s.get('losses', 0)}"
                     for s in tr.get("records", {}).get("splitRecords", [])
@@ -382,19 +501,19 @@ def get_standings(
                     "sport_rank": int(tr.get("sportRank", 0) or 0),
                     "w": int(tr.get("wins", 0) or 0),
                     "l": int(tr.get("losses", 0) or 0),
-                    "pct": tr.get("winningPercentage", ".000"),
+                    "pct": sanitize_text(tr.get("winningPercentage", ".000"), max_len=10),
                     "pct_num": float(tr.get("winningPercentage", "0") or 0),
-                    "gb": tr.get("divisionGamesBack", "-"),
-                    "wc_gb": tr.get("wildCardGamesBack", "-"),
-                    "wc_rank": tr.get("wildCardRank", "-"),
-                    "streak": tr.get("streak", {}).get("streakCode", "-"),
-                    "l10": splits.get("lastTen", "-"),
-                    "home": splits.get("home", "-"),
-                    "away": splits.get("away", "-"),
+                    "gb": sanitize_text(tr.get("divisionGamesBack", "-"), max_len=10),
+                    "wc_gb": sanitize_text(tr.get("wildCardGamesBack", "-"), max_len=10),
+                    "wc_rank": sanitize_text(tr.get("wildCardRank", "-"), max_len=10),
+                    "streak": sanitize_text(tr.get("streak", {}).get("streakCode", "-"), max_len=12),
+                    "l10": sanitize_text(splits.get("lastTen", "-"), max_len=12),
+                    "home": sanitize_text(splits.get("home", "-"), max_len=12),
+                    "away": sanitize_text(splits.get("away", "-"), max_len=12),
                     "rs": int(tr.get("runsScored", 0) or 0),
                     "ra": int(tr.get("runsAllowed", 0) or 0),
                     "diff": int(tr.get("runDifferential", 0) or 0),
-                    "clinch": tr.get("clinchIndicator", ""),
+                    "clinch": sanitize_text(tr.get("clinchIndicator", ""), max_len=8),
                     "division_leader": bool(tr.get("divisionLeader", False)),
                     "has_wildcard": bool(tr.get("hasWildcard", False)),
                 }
@@ -469,14 +588,17 @@ def get_leaders(
     refresh: bool = False,
 ) -> dict[str, Any]:
     """시즌 타자/투수 개인별 부문 순위 (전체 / AL / NL, 선택적 단일 부문 필터)."""
+    season = validate_season(season)
+    validated_limit = validate_int_range("limit", limit, 3, 50)
+    validated_cat = validate_text_len("category", category, 40) if category is not None else None
+
     norm_group = "pitching" if group.lower() == "pitching" else "hitting"
     norm_league = league.upper() if league.upper() in ("AL", "NL") else "ALL"
-    clamped_limit = min(max(int(limit), 3), 50)
-    selected_cat = resolve_leader_category(category, norm_group) if category else None
+    selected_cat = resolve_leader_category(validated_cat, norm_group) if validated_cat else None
 
-    cache_key = f"leaders:{season}:{norm_group}:{norm_league}:{clamped_limit}"
+    cache_key = f"leaders:{season}:{norm_group}:{norm_league}:{validated_limit}"
     base: dict[str, Any] | None = None
-    if not refresh:
+    if not _should_bypass_cache(cache_key, refresh):
         base = cache.get(cache_key)
 
     if base is None:
@@ -484,7 +606,7 @@ def get_leaders(
         params: dict[str, Any] = {
             "leaderCategories": ",".join(c["key"] for c in cats),
             "season": season,
-            "limit": clamped_limit,
+            "limit": validated_limit,
             "sportId": 1,
             "statGroup": norm_group,
         }
@@ -503,20 +625,20 @@ def get_leaders(
                 team = item.get("team", {})
                 pid = int(person.get("id", 0) or 0)
                 tid = int(team.get("id", 0) or 0)
-                tmeta = get_team_meta(tid, team.get("name", ""))
+                tmeta = get_team_meta(tid, sanitize_text(team.get("name", ""), max_len=60))
                 ko_name = KOREAN_PLAYERS.get(pid)
                 rows.append(
                     {
                         "rank": item.get("rank"),
-                        "value": item.get("value", ""),
+                        "value": sanitize_text(item.get("value", ""), max_len=20),
                         "person_id": pid,
-                        "name": person.get("fullName", ""),
+                        "name": sanitize_text(person.get("fullName", ""), max_len=60),
                         "name_ko": ko_name,
                         "is_korean": ko_name is not None,
                         "team_id": tid,
                         "team_abbr": tmeta["abbr"],
                         "team_ko": tmeta["short_ko"],
-                        "league": item.get("league", {}).get("name", tmeta["league"]),
+                        "league": sanitize_text(item.get("league", {}).get("name", tmeta["league"]), max_len=30),
                     }
                 )
             by_api_key[cat_name] = rows
@@ -538,7 +660,7 @@ def get_leaders(
             "season": season,
             "group": norm_group,
             "league": norm_league,
-            "limit": clamped_limit,
+            "limit": validated_limit,
             "categories": categories_payload,
         }
         cache.set(cache_key, base, ttl_seconds=STANDINGS_CACHE_TTL_SECONDS)
@@ -598,8 +720,9 @@ def _fetch_team_season_profile(team_id: int, season: int = SEASON_YEAR) -> dict[
         for entry in roster_raw.get("roster", []):
             person = entry.get("person", {})
             pid = int(person.get("id", 0) or 0)
-            pos = entry.get("position", {}).get("abbreviation", "")
+            pos = sanitize_text(entry.get("position", {}).get("abbreviation", ""), max_len=16)
             ko_name = KOREAN_PLAYERS.get(pid)
+            full_name = sanitize_text(person.get("fullName", ""), max_len=60)
             for st_block in person.get("stats", []):
                 grp = st_block.get("group", {}).get("displayName", "")
                 splits = st_block.get("splits", [])
@@ -610,13 +733,13 @@ def _fetch_team_season_profile(team_id: int, season: int = SEASON_YEAR) -> dict[
                     hitters_buf.append(
                         {
                             "person_id": pid,
-                            "name": person.get("fullName", ""),
+                            "name": full_name,
                             "name_ko": ko_name,
                             "position": pos,
-                            "avg": stat.get("avg", ".000"),
+                            "avg": sanitize_text(stat.get("avg", ".000"), max_len=12),
                             "hr": int(stat.get("homeRuns", 0) or 0),
                             "rbi": int(stat.get("rbi", 0) or 0),
-                            "ops": stat.get("ops", ".000"),
+                            "ops": sanitize_text(stat.get("ops", ".000"), max_len=12),
                             "ops_num": float(stat.get("ops", "0") or 0),
                             "sb": int(stat.get("stolenBases", 0) or 0),
                         }
@@ -625,17 +748,17 @@ def _fetch_team_season_profile(team_id: int, season: int = SEASON_YEAR) -> dict[
                     pitchers_buf.append(
                         {
                             "person_id": pid,
-                            "name": person.get("fullName", ""),
+                            "name": full_name,
                             "name_ko": ko_name,
                             "position": pos,
-                            "era": stat.get("era", "-"),
+                            "era": sanitize_text(stat.get("era", "-"), max_len=12),
                             "era_num": float(stat.get("era", "99") or 99),
                             "w": int(stat.get("wins", 0) or 0),
                             "l": int(stat.get("losses", 0) or 0),
                             "so": int(stat.get("strikeOuts", 0) or 0),
                             "sv": int(stat.get("saves", 0) or 0),
-                            "ip": stat.get("inningsPitched", "0.0"),
-                            "whip": stat.get("whip", "-"),
+                            "ip": sanitize_text(stat.get("inningsPitched", "0.0"), max_len=12),
+                            "whip": sanitize_text(stat.get("whip", "-"), max_len=12),
                         }
                     )
         top_hitters = sorted(hitters_buf, key=lambda x: (-x["ops_num"], -x["hr"]))[:6]
@@ -645,16 +768,16 @@ def _fetch_team_season_profile(team_id: int, season: int = SEASON_YEAR) -> dict[
 
     profile = {
         "hitting": {
-            "avg": hitting_stat.get("avg", "-"),
-            "ops": hitting_stat.get("ops", "-"),
+            "avg": sanitize_text(hitting_stat.get("avg", "-"), max_len=12),
+            "ops": sanitize_text(hitting_stat.get("ops", "-"), max_len=12),
             "hr": hitting_stat.get("homeRuns", 0),
             "runs": hitting_stat.get("runs", 0),
             "hits": hitting_stat.get("hits", 0),
             "sb": hitting_stat.get("stolenBases", 0),
         },
         "pitching": {
-            "era": pitching_stat.get("era", "-"),
-            "whip": pitching_stat.get("whip", "-"),
+            "era": sanitize_text(pitching_stat.get("era", "-"), max_len=12),
+            "whip": sanitize_text(pitching_stat.get("whip", "-"), max_len=12),
             "so": pitching_stat.get("strikeOuts", 0),
             "saves": pitching_stat.get("saves", 0),
             "shutouts": pitching_stat.get("shutouts", 0),
@@ -673,6 +796,13 @@ def get_team_recaps(
     limit: int = 10,
 ) -> dict[str, Any]:
     """특정 팀(ID/약어/한글명/영문명)의 시즌 성적, 핵심 선수, 경기별 박스스코어 요점 타임라인."""
+    if isinstance(team, str):
+        team = validate_text_len("team", team, 80)
+    season = validate_season(season)
+    target_limit = validate_int_range("limit", limit, 1, 15)
+    if month is not None:
+        month = validate_int_range("month", month, 3, 10)
+
     team_id = resolve_team_id(team)
     team_meta = get_team_meta(team_id)
     standings = get_standings(season=season, view="all", league="all")
@@ -680,8 +810,6 @@ def get_team_recaps(
     profile = _fetch_team_season_profile(team_id, season=season)
 
     if month is not None:
-        if not (3 <= month <= 10):
-            raise ValueError("month는 3~10 사이의 정수여야 합니다.")
         start_d = f"{season}-{month:02d}-01"
         if month == 10:
             end_d = f"{season}-10-31"
@@ -699,7 +827,6 @@ def get_team_recaps(
         cache.set(sched_cache_key, sched, ttl_seconds=STANDINGS_CACHE_TTL_SECONDS)
 
     final_games = [g for g in sched if g.get("status") in FINAL_STATUSES]
-    target_limit = min(max(int(limit), 1), 15)
     selected_games = list(reversed(final_games))[:target_limit]
 
     def _build_one(g: dict[str, Any]) -> dict[str, Any]:

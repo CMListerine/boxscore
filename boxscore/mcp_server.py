@@ -6,13 +6,19 @@ import asyncio
 import json
 import logging
 import sys
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from boxscore import __version__
 from boxscore.core.constants import SEASON_YEAR
+from boxscore.core.sanitize import (
+    validate_game_id,
+    validate_int_range,
+    validate_season,
+    validate_text_len,
+)
 from boxscore.formatter import (
     format_daily_md,
     format_game_detail_md,
@@ -29,6 +35,7 @@ logging.basicConfig(
     stream=sys.stderr,
     format="[boxscore-mcp] %(levelname)s: %(message)s",
 )
+logger = logging.getLogger("boxscore.mcp_server")
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -58,31 +65,24 @@ def _dump_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-def _validate_season(season: int) -> int:
-    if not (2020 <= season <= 2035):
-        raise ValueError(f"season은 2020~2035 사이의 정수여야 합니다 (입력값: {season}).")
-    return season
+async def _call_service(tool_name: str, func: Callable[..., Any], *args: Any) -> Any:
+    """업스트림 예외의 내부 세부정보(경로/프록시/스택)를 클라이언트에 노출하지 않고 stderr로만 기록."""
+    try:
+        return await asyncio.to_thread(func, *args)
+    except ValueError:
+        raise
+    except Exception as exc:
+        logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
+        raise RuntimeError(
+            "MLB 데이터 조회 중 일시적인 네트워크 또는 업스트림 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        ) from None
 
 
-def _validate_game_id(game_id: int) -> int:
-    if not (1 <= game_id <= 99_999_999):
-        raise ValueError(f"유효하지 않은 game_id입니다: {game_id}")
-    return game_id
-
-
-def _validate_int_range(name: str, value: int, min_val: int, max_val: int) -> int:
-    if not (min_val <= value <= max_val):
-        raise ValueError(f"{name}은(는) {min_val}~{max_val} 사이의 정수여야 합니다 (입력값: {value}).")
-    return value
-
-
-def _validate_text_len(name: str, value: str, max_len: int) -> str:
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError(f"{name} 값이 비어 있습니다.")
-    if len(cleaned) > max_len:
-        raise ValueError(f"{name} 길이는 최대 {max_len}자까지 허용됩니다.")
-    return cleaned
+# 하위 호환 테스트 참조용 별칭
+_validate_season = validate_season
+_validate_game_id = validate_game_id
+_validate_int_range = validate_int_range
+_validate_text_len = validate_text_len
 
 
 @mcp.tool(
@@ -93,7 +93,7 @@ async def get_meta(
     output_format: Literal["markdown", "json"] = "markdown",
 ) -> str:
     """시즌 정보, 오늘/기본 경기일, 30개 구단 ID·약어·한글명, 코리안 리거 목록 및 이용 고지를 반환합니다."""
-    meta = await asyncio.to_thread(mlb_client.get_meta)
+    meta = await _call_service("get_meta", mlb_client.get_meta)
     if output_format == "json":
         return _dump_json(meta)
     return format_meta_md(meta)
@@ -116,12 +116,13 @@ async def get_daily_summary(
         date: 조회할 경기 날짜 (YYYY-MM-DD). 생략하거나 'today' 입력 시 오늘 경기(일정 없으면 시즌 기본일)를 사용합니다.
         korean_only: True이면 코리안 리거가 출전한 경기만 필터링합니다.
         top_issues: 상세 요점을 포함할 상위 이슈 경기 수 (1~15, 기본값 5).
-        refresh: True이면 로컬 단기 캐시를 건너뛰고 최신 데이터를 다시 조회합니다.
+        refresh: True이면 로컬 단기 캐시를 건너뛰고 최신 데이터를 다시 조회합니다 (30초 쿨다운 적용).
         output_format: 'markdown'(기본, 토큰 효율적) 또는 'json'.
     """
-    validated_top = _validate_int_range("top_issues", top_issues, 1, 15)
-    validated_date = _validate_text_len("date", date, 16) if date is not None else None
-    data = await asyncio.to_thread(
+    validated_top = validate_int_range("top_issues", top_issues, 1, 15)
+    validated_date = validate_text_len("date", date, 16) if date is not None else None
+    data = await _call_service(
+        "get_daily_summary",
         mlb_client.get_daily_summary,
         validated_date,
         refresh,
@@ -146,8 +147,8 @@ async def get_game_detail(
         game_id: MLB 경기 고유 ID (get_daily_summary 또는 get_team_recaps 결과에서 확인 가능).
         output_format: 'markdown'(기본) 또는 'json'.
     """
-    validated_id = _validate_game_id(game_id)
-    detail = await asyncio.to_thread(mlb_client.get_game_detail, validated_id)
+    validated_id = validate_game_id(game_id)
+    detail = await _call_service("get_game_detail", mlb_client.get_game_detail, validated_id)
     if output_format == "json":
         return _dump_json(detail)
     return format_game_detail_md(detail)
@@ -170,11 +171,11 @@ async def get_standings(
         season: 시즌 연도 (2020~2035, 기본값 2026).
         view: 'divisions'(지구별, 기본), 'wildcard'(와일드카드), 'overall'(통합), 'all'(전체).
         league: 'all'(양 리그), 'AL'(아메리칸리그), 'NL'(내셔널리그).
-        refresh: True이면 캐시를 무시하고 새로 조회합니다.
+        refresh: True이면 캐시를 무시하고 새로 조회합니다 (30초 쿨다운 적용).
         output_format: 'markdown'(기본) 또는 'json'.
     """
-    validated_season = _validate_season(season)
-    data = await asyncio.to_thread(mlb_client.get_standings, validated_season, view, league, refresh)
+    validated_season = validate_season(season)
+    data = await _call_service("get_standings", mlb_client.get_standings, validated_season, view, league, refresh)
     if output_format == "json":
         return _dump_json(data)
     return format_standings_md(data)
@@ -201,13 +202,14 @@ async def get_leaders(
         category: 특정 부문만 조회할 때 지정 (예: 'HR', '홈런', 'AVG', '타율', 'OPS', 'ERA', 'SO', '탈삼진', 'SV'). 생략 시 전체 부문 조회.
         limit: 부문별 표시 인원 (3~50, 기본값 10).
         season: 시즌 연도 (2020~2035, 기본값 2026).
-        refresh: True이면 캐시를 무시하고 새로 조회합니다.
+        refresh: True이면 캐시를 무시하고 새로 조회합니다 (30초 쿨다운 적용).
         output_format: 'markdown'(기본) 또는 'json'.
     """
-    validated_season = _validate_season(season)
-    validated_limit = _validate_int_range("limit", limit, 3, 50)
-    validated_cat = _validate_text_len("category", category, 40) if category is not None else None
-    data = await asyncio.to_thread(
+    validated_season = validate_season(season)
+    validated_limit = validate_int_range("limit", limit, 3, 50)
+    validated_cat = validate_text_len("category", category, 40) if category is not None else None
+    data = await _call_service(
+        "get_leaders",
         mlb_client.get_leaders,
         validated_season,
         group,
@@ -241,11 +243,12 @@ async def get_team_recaps(
         limit: 조회할 최근 종료 경기 수 (1~15, 기본값 10).
         output_format: 'markdown'(기본) 또는 'json'.
     """
-    validated_team = _validate_text_len("team", team, 80)
-    validated_season = _validate_season(season)
-    validated_limit = _validate_int_range("limit", limit, 1, 15)
-    validated_month = _validate_int_range("month", month, 3, 10) if month is not None else None
-    data = await asyncio.to_thread(
+    validated_team = validate_text_len("team", team, 80)
+    validated_season = validate_season(season)
+    validated_limit = validate_int_range("limit", limit, 1, 15)
+    validated_month = validate_int_range("month", month, 3, 10) if month is not None else None
+    data = await _call_service(
+        "get_team_recaps",
         mlb_client.get_team_recaps,
         validated_team,
         validated_season,

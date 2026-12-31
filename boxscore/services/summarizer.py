@@ -1,7 +1,8 @@
 """박스스코어·라인스코어 순수 경기 수치 기반 자체 한국어 팀별 요점 정리 및 이슈 분석 엔진.
 
-저작권 보호를 위해 MLBAM 영문 원문 중계 문장(description)이나 서술형 노트는
-외부로 재게시하지 않고, 점수·안타·이닝 등 순수 사실 데이터만으로 한국어 요약을 생성합니다.
+저작권 보호 및 간접 프롬프트 인젝션 방어를 위해 MLBAM 영문 원문 중계 문장(description)이나
+서술형 노트는 외부로 재게시·저장하지 않으며, 모든 외부 API 문자열을 정제한 뒤 순수 사실 데이터만으로
+한국어 요약을 생성합니다.
 """
 
 from __future__ import annotations
@@ -14,9 +15,20 @@ from boxscore.core.constants import (
     KOREAN_PLAYERS,
     get_team_meta,
 )
+from boxscore.core.sanitize import sanitize_text
 
 FINAL_STATUSES = {"Final", "Game Over", "Completed Early", "Final: Tied"}
 LIVE_STATUSES = {"In Progress", "Warmup", "Delayed", "Manager challenge"}
+
+
+def _clean_api_str(value: Any, max_len: int = 80) -> str:
+    """외부 MLB API 문자열 정제 (줄바꿈/제어문자/마크다운·HTML 주입 문자 제거)."""
+    s = sanitize_text(value, max_len=max_len)
+    if not s:
+        return ""
+    for ch in ("|", "`", "[", "]", "<", ">"):
+        s = s.replace(ch, "")
+    return sanitize_text(s, max_len=max_len)
 
 
 def _to_int(val: Any, default: int = 0) -> int:
@@ -54,7 +66,7 @@ def _ro(word: str) -> str:
     return "로"
 
 
-def _classify_scoring_event_ko(raw_desc: str, runs_added: int) -> str:
+def classify_scoring_event_ko(raw_desc: str, runs_added: int) -> str:
     """원문 문장을 재게시하지 않고 순수 경기 이벤트 유형만 한국어 사실 분류로 변환."""
     d = (raw_desc or "").lower()
     if "grand slam" in d:
@@ -108,16 +120,17 @@ def clean_batters(raw_batters: list[dict[str, Any]]) -> list[dict[str, Any]]:
         bb = _to_int(row.get("bb"))
         k = _to_int(row.get("k"))
         lob = _to_int(row.get("lob"))
+        safe_name = _clean_api_str(row.get("name", ""), max_len=60)
         ko_name = KOREAN_PLAYERS.get(pid)
         impact = hr * 3.8 + rbi * 1.6 + h * 1.4 + doubles * 0.7 + triples * 1.2 + r * 0.8 + bb * 0.6 + sb * 0.7
         rows.append(
             {
                 "person_id": pid,
-                "name": row.get("name", ""),
+                "name": safe_name,
                 "name_ko": ko_name,
-                "display_name": f"{ko_name} ({row.get('name', '')})" if ko_name else row.get("name", ""),
-                "position": row.get("position", ""),
-                "batting_order": row.get("battingOrder", ""),
+                "display_name": f"{ko_name} ({safe_name})" if ko_name else safe_name,
+                "position": _clean_api_str(row.get("position", ""), max_len=16),
+                "batting_order": _clean_api_str(row.get("battingOrder", ""), max_len=8),
                 "substitution": bool(row.get("substitution", False)),
                 "ab": ab,
                 "r": r,
@@ -130,10 +143,10 @@ def clean_batters(raw_batters: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "bb": bb,
                 "k": k,
                 "lob": lob,
-                "avg": row.get("avg", ""),
-                "obp": row.get("obp", ""),
-                "slg": row.get("slg", ""),
-                "ops": row.get("ops", ""),
+                "avg": _clean_api_str(row.get("avg", ""), max_len=12),
+                "obp": _clean_api_str(row.get("obp", ""), max_len=12),
+                "slg": _clean_api_str(row.get("slg", ""), max_len=12),
+                "ops": _clean_api_str(row.get("ops", ""), max_len=12),
                 "is_korean": ko_name is not None,
                 "impact": round(impact, 2),
             }
@@ -148,7 +161,7 @@ def clean_pitchers(raw_pitchers: list[dict[str, Any]]) -> list[dict[str, Any]]:
         pid = _to_int(row.get("personId"))
         if pid == 0:
             continue
-        ip = str(row.get("ip", "0.0"))
+        ip = _clean_api_str(row.get("ip", "0.0"), max_len=8) or "0.0"
         outs = ip_to_outs(ip)
         h = _to_int(row.get("h"))
         r = _to_int(row.get("r"))
@@ -158,14 +171,15 @@ def clean_pitchers(raw_pitchers: list[dict[str, Any]]) -> list[dict[str, Any]]:
         hr = _to_int(row.get("hr"))
         p = _to_int(row.get("p"))
         s = _to_int(row.get("s"))
+        safe_name = _clean_api_str(row.get("name", ""), max_len=60)
         ko_name = KOREAN_PLAYERS.get(pid)
         pitch_score = outs * 1.15 + k * 1.3 - er * 3.0 - h * 0.7 - bb * 0.7 - hr * 1.5
         rows.append(
             {
                 "person_id": pid,
-                "name": row.get("name", ""),
+                "name": safe_name,
                 "name_ko": ko_name,
-                "display_name": f"{ko_name} ({row.get('name', '')})" if ko_name else row.get("name", ""),
+                "display_name": f"{ko_name} ({safe_name})" if ko_name else safe_name,
                 "is_starter": len(rows) == 0,
                 "ip": ip,
                 "outs": outs,
@@ -177,8 +191,8 @@ def clean_pitchers(raw_pitchers: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "hr": hr,
                 "pitches": p,
                 "strikes": s,
-                "era": row.get("era", ""),
-                "note": row.get("note", ""),
+                "era": _clean_api_str(row.get("era", ""), max_len=12),
+                "note": _clean_api_str(row.get("note", ""), max_len=32),
                 "is_korean": ko_name is not None,
                 "score": round(pitch_score, 2),
             }
@@ -611,13 +625,13 @@ def analyze_game(
 ) -> dict[str, Any]:
     """단일 경기의 전체 스코어, 이슈 점수/태그, 원정·홈 팀별 요점을 생성."""
     game_id = game_sched["game_id"]
-    status = game_sched.get("status", "")
+    status = _clean_api_str(game_sched.get("status", ""), max_len=40)
     is_final = status in FINAL_STATUSES
     is_live = status in LIVE_STATUSES
-    game_type = game_sched.get("game_type", "R")
+    game_type = _clean_api_str(game_sched.get("game_type", "R"), max_len=8) or "R"
 
-    away_meta = get_team_meta(game_sched["away_id"], game_sched.get("away_name", ""))
-    home_meta = get_team_meta(game_sched["home_id"], game_sched.get("home_name", ""))
+    away_meta = get_team_meta(game_sched["away_id"], _clean_api_str(game_sched.get("away_name", "")))
+    home_meta = get_team_meta(game_sched["home_id"], _clean_api_str(game_sched.get("home_name", "")))
 
     away_score = _to_int(game_sched.get("away_score"), 0)
     home_score = _to_int(game_sched.get("home_score"), 0)
@@ -743,30 +757,30 @@ def analyze_game(
 
     return {
         "game_id": game_id,
-        "game_date": game_sched.get("game_date", ""),
-        "game_datetime": game_sched.get("game_datetime", ""),
+        "game_date": _clean_api_str(game_sched.get("game_date", ""), max_len=16),
+        "game_datetime": _clean_api_str(game_sched.get("game_datetime", ""), max_len=32),
         "game_type": game_type,
         "game_type_ko": GAME_TYPE_LABELS.get(game_type, "정규시즌"),
         "status": status,
         "is_final": is_final,
         "is_live": is_live,
-        "venue": game_sched.get("venue_name", ""),
+        "venue": _clean_api_str(game_sched.get("venue_name", ""), max_len=80),
         "away": {
             **away_meta,
             "score": away_score,
             "is_winner": winner_side == "away",
-            "probable_pitcher": game_sched.get("away_probable_pitcher", ""),
+            "probable_pitcher": _clean_api_str(game_sched.get("away_probable_pitcher", ""), max_len=60),
         },
         "home": {
             **home_meta,
             "score": home_score,
             "is_winner": winner_side == "home",
-            "probable_pitcher": game_sched.get("home_probable_pitcher", ""),
+            "probable_pitcher": _clean_api_str(game_sched.get("home_probable_pitcher", ""), max_len=60),
         },
         "decisions": {
-            "winner": game_sched.get("winning_pitcher", ""),
-            "loser": game_sched.get("losing_pitcher", ""),
-            "save": game_sched.get("save_pitcher", ""),
+            "winner": _clean_api_str(game_sched.get("winning_pitcher", ""), max_len=60),
+            "loser": _clean_api_str(game_sched.get("losing_pitcher", ""), max_len=60),
+            "save": _clean_api_str(game_sched.get("save_pitcher", ""), max_len=60),
         },
         "linescore": ls_summary,
         "total_hrs": total_hrs,
@@ -810,7 +824,9 @@ def format_full_boxscore(
 
         is_away_scoring = half == "top"
         team_name = away_short if is_away_scoring else home_short
-        event_ko = _classify_scoring_event_ko(res.get("description", ""), runs_added)
+        event_ko = _clean_api_str(res.get("event_ko"), max_len=24) or classify_scoring_event_ko(
+            res.get("description", ""), runs_added
+        )
 
         is_last = idx == len(plays) - 1
         if prev_away == 0 and prev_home == 0:
@@ -850,11 +866,14 @@ def format_full_boxscore(
         )
         prev_away, prev_home = a_sc, h_sc
 
-    # 사실 정보만 선택적으로 추출 (영문 서술 노트 제외)
+    # 사실 정보만 선택적으로 추출 및 문자열 정제 (영문 서술 노트 제외)
     game_info = [
-        {"label": FACTUAL_BOX_INFO_LABELS[item["label"]], "value": item["value"]}
+        {
+            "label": FACTUAL_BOX_INFO_LABELS[item["label"]],
+            "value": _clean_api_str(item["value"], max_len=100),
+        }
         for item in ((box or {}).get("gameBoxInfo") or [])
-        if item.get("label") in FACTUAL_BOX_INFO_LABELS and item.get("value")
+        if item.get("label") in FACTUAL_BOX_INFO_LABELS and _clean_api_str(item.get("value"), max_len=100)
     ]
 
     return {
