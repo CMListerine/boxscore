@@ -16,7 +16,11 @@ Gói **CLI · MCP Server · Agent Skill chạy cục bộ dành cho cá nhân** 
 - **Phân tích trận cầu tâm điểm hàng ngày (`daily`)**: Tự động chấm điểm và xếp hạng các trận đáng chú ý—walk-off, hiệp phụ (extra innings), lội ngược dòng, mưa điểm số, trận giữ sạch lưới/đấu tay đôi giữa các pitcher, nhiều home run và các trận có cầu thủ Hàn Quốc thi đấu—kèm tóm tắt riêng cho cả hai đội.
 - **Boxscore chi tiết từng trận (`game`)**: Bảng thống kê đầy đủ batter/pitcher, điểm từng hiệp, tóm tắt chi tiết hai đội và dòng thời gian ghi điểm dựa trên số liệu thực tế (không đăng lại văn bản tường thuật tiếng Anh của MLBAM).
 - **Tổng hợp mùa giải theo đội (`team`)**: Tra cứu toàn bộ 30 đội MLB bằng mã viết tắt (`LAD`, `SF`), tên tiếng Anh (`Dodgers`), tên tiếng Hàn (`다저스`) hoặc Team ID (`119`) để xem thành tích mùa giải, TOP 6 batter/pitcher nổi bật và chuỗi tóm tắt các trận gần đây.
-- **Thống kê mùa giải theo cầu thủ (`player`)**: Tra cứu chỉ số đánh bóng và ném bóng (mùa giải chính & postseason) của bất kỳ cầu thủ MLB nào bằng tên tiếng Hàn (`오타니`), tên tiếng Anh (`Shohei Ohtani`) hoặc MLB Player ID (`660271`) chỉ trong một lần gọi API.
+- **Thống kê cầu thủ (`player`)** Tra cứu bằng tên hoặc mã MLB để xem thành tích mùa chính và vòng play-off. Dùng `--recent N` để xem nhật ký 1–15 trận gần nhất và số liệu tổng hợp của 7 và 15 trận gần nhất. `--splits` phân tích theo tay thuận của đối thủ, sân nhà và sân khách, tình huống có người chạy ở chốt hai hoặc ba và từng tháng. Tùy chọn này loại trừ vòng play-off.
+- **Lịch thi đấu (`team --upcoming`)** Xem tối đa 5 trận sắp tới theo giờ Hàn Quốc (KST), các pitcher dự kiến ném mở màn cho hai đội, số trận thắng, thua và ERA khi có dữ liệu.
+- **Vòng play-off (`postseason`)** Theo dõi các cặp đấu, kết quả từng loạt trận, tỷ số và `game_id` từng trận từ Wild Card đến World Series.
+- **Cầu thủ Hàn Quốc (`koreans`)** Xem đội bóng, thống kê mùa giải và lần ra sân gần nhất của từng cầu thủ trong danh sách theo dõi, kể cả vào ngày nghỉ.
+- **So sánh (`compare`)** Đặt thành tích của 2–4 cầu thủ cạnh nhau hoặc xem lịch sử đối đầu giữa hai đội, bao gồm số điểm ghi được và số điểm để đối phương ghi.
 - **Bảng xếp hạng đội (`standings`)**: Xếp hạng theo khu vực (Division), Wild Card và bảng tổng sắp (hỗ trợ lọc AL/NL).
 - **Bảng xếp hạng cá nhân (`leaders`)**: Dẫn đầu các chỉ số batter (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, v.v.) và pitcher (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`), hỗ trợ lọc từng hạng mục riêng lẻ.
 - **Bộ nhớ đệm cục bộ TTL ngắn (`cache`)**: Lưu cache SQLite ngắn hạn (tối đa 24 giờ) tại thư mục cache người dùng (`~/.cache/boxscore/mlb_cache.sqlite3`) nhằm giảm gọi API trùng lặp mà không lưu trữ dữ liệu vĩnh viễn.
@@ -45,6 +49,8 @@ uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
 uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
 ```
 
+Sau khi phiên bản 0.3.0 được phát hành trên PyPI, bạn có thể dùng `uvx boxscore daily` để xem bản tin hằng ngày và `uvx boxscore mcp` hoặc `uvx --from boxscore boxscore-mcp` để chạy máy chủ. Xem [hướng dẫn phát hành bằng tiếng Hàn](./docs/RELEASING.md).
+
 ### 2) Cài đặt CLI toàn cục
 
 ```bash
@@ -61,6 +67,10 @@ uv venv .venv && uv pip install --python .venv/bin/python -e .
 
 ## Ví dụ sử dụng CLI
 
+Trước ngày khai mạc mùa chính theo lịch MLB, hệ thống mặc định hiển thị số liệu mùa trước. Dùng `--season` để chọn năm. Để xem các trận tập huấn mùa xuân, thêm `--spring` vào `daily`, `team`, `player`, `koreans`, `compare players` hoặc `compare teams`. Với MCP, hãy đặt `game_type="S"`.
+
+`--date` dùng ngày thi đấu theo lịch MLB. Giờ bắt đầu hiển thị theo KST có thể rơi vào ngày hôm sau.
+
 ```bash
 # Tóm tắt ngày thi đấu mặc định (Markdown)
 boxscore daily
@@ -70,6 +80,9 @@ boxscore daily --date 2026-09-27 --top 3 --format json
 
 # Chỉ hiển thị trận có cầu thủ Hàn Quốc thi đấu
 boxscore daily --date 2026-09-27 --korean-only
+
+# Ưu tiên đội và cầu thủ yêu thích
+BOXSCORE_FAVORITE_TEAMS=LAD,SF BOXSCORE_FAVORITE_PLAYERS=660271,이정후 boxscore daily
 
 # Boxscore chi tiết & diễn biến ghi điểm của một trận (lấy game_id từ kết quả daily/team)
 boxscore game 823164
@@ -81,6 +94,20 @@ boxscore team Dodgers
 # Thống kê batter & pitcher theo mùa của một cầu thủ (mùa chính + postseason)
 boxscore player "Shohei Ohtani" --season 2026
 boxscore player "Aaron Judge" --no-postseason
+
+# Nhật ký thi đấu gần đây và thống kê theo tình huống
+boxscore player "Shohei Ohtani" --recent 5
+boxscore player 이정후 --recent 7 --splits
+
+# Vòng play-off, lịch sắp tới và các trận tập huấn mùa xuân
+boxscore postseason --season 2026
+boxscore team LAD --upcoming --limit 3
+boxscore daily --spring --date 2026-03-10
+
+# Báo cáo cầu thủ Hàn Quốc và so sánh thành tích
+boxscore koreans
+boxscore compare players "Shohei Ohtani" "Aaron Judge"
+boxscore compare teams LAD SF --season 2026
 
 # Bảng xếp hạng (divisions / wildcard / overall / all)
 boxscore standings --view divisions
@@ -130,8 +157,14 @@ Nếu đã cài đặt cục bộ, bạn có thể dùng `"command": "boxscore-m
 | `get_game_detail` | Read-Only | Boxscore đầy đủ batter/pitcher, điểm từng hiệp, tóm tắt hai đội và dòng thời gian ghi điểm |
 | `get_standings` | Read-Only | Bảng xếp hạng theo khu vực, Wild Card và tổng sắp (lọc AL/NL) |
 | `get_leaders` | Read-Only | Bảng xếp hạng chỉ số cá nhân batter và pitcher (hỗ trợ lọc một chỉ số) |
-| `get_team_recaps` | Read-Only | Thành tích đội bóng, TOP 6 batter/pitcher và tóm tắt các trận gần đây/theo tháng |
-| `get_player_stats` | Read-Only | Thống kê batter/pitcher mùa chính & postseason của cầu thủ (tên tiếng Anh/Hàn hoặc ID) |
+| `get_team_recaps` | Read-Only | Thành tích của đội và tóm tắt trận đã đấu. Dùng `include_upcoming=true` để xem lịch đấu và pitcher dự kiến |
+| `get_player_stats` | Read-Only | Thống kê đánh và ném bóng, nhật ký trận gần đây (`recent`) và từng tình huống (`splits`) |
+| `get_postseason` | Read-Only | Kết quả từng loạt trận, tỷ số và mã trận đấu theo vòng |
+| `get_koreans` | Read-Only | Thống kê mùa giải và lần ra sân gần nhất của các cầu thủ Hàn Quốc được theo dõi |
+| `compare_players` | Read-Only | So sánh 2–4 cầu thủ theo tên hoặc mã MLB |
+| `compare_teams` | Read-Only | Thành tích đối đầu của hai đội, số điểm hai bên ghi được và 5 lần gặp nhau gần nhất |
+
+Nếu ứng dụng hỗ trợ lời nhắc MCP, dùng `morning-briefing` để xem bản tin hằng ngày (có thể chỉ định `date`) hoặc `korean-leaguers-report` để xem báo cáo cầu thủ Hàn Quốc. Cả hai lời nhắc đều yêu cầu trợ lý tóm tắt bằng tiếng Hàn.
 
 > **Lưu ý bảo mật**: Mọi công cụ MCP đều gắn `read_only_hint=True` và `destructive_hint=False`, chỉ chạy qua `stdio` cục bộ, kiểm tra đầu vào nghiêm ngặt theo nguyên tắc Fail-Closed và không ghi tệp nào ngoài DB cache TTL ngắn. Xem chi tiết mô hình bảo mật tại [SECURITY.md](./SECURITY.md).
 
@@ -160,7 +193,9 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 
 | Tên biến | Mặc định | Mô tả |
 |---|---|---|
-| `BOXSCORE_SEASON_YEAR` | `2026` | Năm mùa giải MLB mặc định |
+| `BOXSCORE_SEASON_YEAR` | Tự động | Chọn mùa giải mặc định (2020–2035) |
+| `BOXSCORE_FAVORITE_TEAMS` | Chưa đặt | Ưu tiên tối đa 10 đội trong `daily`, cách nhau bằng dấu phẩy, ví dụ `LAD,SF` |
+| `BOXSCORE_FAVORITE_PLAYERS` | Chưa đặt | Ưu tiên tối đa 10 cầu thủ trong `daily` bằng mã MLB hoặc tên đã đăng ký, ví dụ `660271,이정후` |
 | `BOXSCORE_CACHE_DIR` | `~/.cache/boxscore` *(Windows: `%LOCALAPPDATA%\boxscore\Cache`)* | Thư mục lưu cache SQLite TTL ngắn cục bộ |
 
 ---
@@ -171,6 +206,7 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
+uv build
 ```
 
 - **CI tự động**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Kiểm thử & đóng gói Python 3.11–3.13, kiểm tra bắt tay stdio MCP, bộ lọc chính sách bảo mật & MLBAM, và `pip-audit`

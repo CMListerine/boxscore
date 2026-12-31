@@ -1,3 +1,5 @@
+<!-- mcp-name: io.github.CMListerine/boxscore -->
+
 # boxscore — 비공식 개인용 MLB 박스스코어 요점 정리 CLI · MCP · Agent Skill
 
 **한국어** | [English](./README.en.md) | [日本語](./README.ja.md) | [ภาษาไทย](./README.th.md) | [Tiếng Việt](./README.vi.md) | [Bahasa Indonesia](./README.id.md)
@@ -14,7 +16,11 @@
 - **데일리 이슈 경기 분석 (`daily`)**: 끝내기, 연장전, 역전극, 화력 난타전, 완봉/투수전, 멀티홈런, 코리안 리거 출전 여부를 자동 점수화해 핵심 이슈 순으로 양 팀 요점을 정리합니다.
 - **단일 경기 풀 박스스코어 (`game`)**: 타자/투수 전체 박스스코어, 이닝별 라인스코어, 팀별 상세 요점, 순수 경기 수치 기반 한국어 득점 흐름을 제공합니다.
 - **팀별 시즌 리캡 (`team`)**: 팀 약어(`LAD`, `SF`), 한글명(`다저스`, `샌프란시스코`), 영문명(`Dodgers`), 팀 ID(`119`) 어느 것으로나 30개 구단의 시즌 성적, 핵심 타자/투수 TOP 6, 경기별 요점 타임라인을 조회합니다.
-- **선수별 시즌 성적 (`player`)**: 한글명(`오타니`, `이정후`), 영문명(`Shohei Ohtani`), 선수 ID(`660271`)로 특정 선수의 정규시즌·포스트시즌 타자/투수 성적을 단일 API 요청으로 빠르게 조회합니다.
+- **선수별 성적 (`player`)** 한글 별칭·영문명·선수 ID로 정규시즌과 포스트시즌 성적을 조회합니다. `--recent N`은 타격과 투구 각각 최근 1~15경기 일지와 7·15경기 성적을 보여줍니다. `--splits`는 좌우 상대, 홈·원정, 득점권, 월별 성적을 보여줍니다.
+- **예정 경기 (`team --upcoming`)** 다음 1~5경기의 상대팀, 한국 시작 시각, 양 팀 예고 선발과 시즌 승패·ERA를 확인합니다. 미발표 정보는 ‘미정’으로 표시합니다.
+- **포스트시즌 대진표 (`postseason`)** 와일드카드부터 월드시리즈까지 시리즈 전적과 차전별 점수, 경기 ID를 한 번에 조회합니다.
+- **코리안 리거 현황판 (`koreans`)** 휴식일에도 추적 명단 전원의 시즌 소속, 타격·투구 성적과 마지막 출장 기록을 확인할 수 있습니다.
+- **맞비교 (`compare`)** 선수 2~4명의 시즌 성적을 나란히 보거나 두 구단의 상대전적, 득실점과 최근 5번의 맞대결을 조회합니다.
 - **팀 순위 (`standings`)**: 지구별 / 와일드카드 / 전체 통합 순위 (AL/NL 필터 지원).
 - **개인 순위 (`leaders`)**: 타자(HR·AVG·RBI·OPS·H·SB 등) / 투수(ERA·W·SO·SV·WHIP·IP) 부문별 리더보드 (특정 부문 필터 지원).
 - **단기 TTL 로컬 캐시 (`cache`)**: 중복 API 요청을 줄이기 위해 사용자 캐시 폴더(`~/.cache/boxscore/mlb_cache.sqlite3`)에 최대 24시간 단기 캐시만 유지합니다.
@@ -43,6 +49,8 @@ uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
 uvx --from git+https://github.com/CMListerine/boxscore boxscore team 다저스
 ```
 
+[PyPI 배포](./docs/RELEASING.md)가 완료되면 `uvx boxscore daily`로 실행할 수 있습니다. MCP 서버는 `uvx boxscore mcp` 또는 `uvx --from boxscore boxscore-mcp`로 시작합니다.
+
 ### 2) 전역 CLI로 설치
 
 ```bash
@@ -58,6 +66,12 @@ uv venv .venv && uv pip install --python .venv/bin/python -e .
 ---
 
 ## CLI 사용 예시
+
+정규시즌 개막 전에는 직전 시즌 기록을 보여줍니다. MLB가 제공하는 개막일부터 새 시즌으로 자동 전환하며, 연도를 지정하면 그 시즌을 조회합니다. 예정 경기는 다가오는 일정을 사용합니다.
+
+`--date`에는 MLB 경기일을 입력합니다. 날짜를 생략하면 미국 동부 날짜를 기준으로 경기를 찾고, 휴식일이나 비시즌에는 실제 조회일을 안내합니다. 시작 시각은 날짜를 포함해 한국 표준시(KST)로 표시합니다.
+
+시범경기는 `daily`, `team`, `player`, `koreans`, `compare players`, `compare teams`에서 `--spring`으로 조회합니다. `--splits`를 쓰면 선택한 정규시즌 또는 시범경기 기록만 표시합니다. 포스트시즌 합계는 이 옵션을 빼고 조회하세요.
 
 ```bash
 # 기본 경기일 데일리 요점 정리 (마크다운)
@@ -79,6 +93,23 @@ boxscore team 다저스
 # 특정 선수 시즌 타자·투수 성적 (정규시즌 + 포스트시즌)
 boxscore player 오타니 --season 2026
 boxscore player "Aaron Judge" --no-postseason
+
+# 최근 일지, 상황별 성적, 코리안 리거 시즌 현황
+boxscore player 이정후 --recent 7 --splits
+boxscore player 오타니 --recent 5
+boxscore koreans
+
+# 포스트시즌 전적, 예정 경기, 시범경기
+boxscore postseason --season 2026
+boxscore team LAD --upcoming --limit 3
+boxscore daily --spring --date 2026-03-10
+
+# 여러 단어로 된 선수 이름은 따옴표로 묶습니다.
+boxscore compare players 오타니 "Aaron Judge" 이정후
+boxscore compare teams LAD SF --season 2026
+
+# 환경변수에 등록한 구단 경기와 선수 기록을 먼저 표시합니다.
+BOXSCORE_FAVORITE_TEAMS=LAD,SF BOXSCORE_FAVORITE_PLAYERS=660271,이정후 boxscore daily
 
 # 팀 순위 (divisions / wildcard / overall / all)
 boxscore standings --view divisions
@@ -128,8 +159,14 @@ boxscore cache clear
 | `get_game_detail` | Read-Only | 단일 경기 풀 박스스코어, 라인스코어, 팀별 요점, 사실 기반 한국어 득점 흐름 |
 | `get_standings` | Read-Only | 지구별 / 와일드카드 / 통합 팀 순위 (AL/NL 필터) |
 | `get_leaders` | Read-Only | 타자 / 투수 개인 부문별 리더보드 (특정 부문 필터 지원) |
-| `get_team_recaps` | Read-Only | 특정 구단(약어·한글명·영문명·ID) 시즌 성적, 핵심 선수 TOP 6, 경기별 리캡 |
-| `get_player_stats` | Read-Only | 특정 선수(한글명·영문명·ID) 시즌 타자·투수 성적 (정규시즌·포스트시즌) |
+| `get_team_recaps` | Read-Only | 구단 시즌 성적·리캡 또는 예정 경기와 양 팀 예고 선발(`include_upcoming=true`) |
+| `get_player_stats` | Read-Only | 타격·투구 시즌 성적, 최근 일지(`recent`), 상황별 기록(`splits`) |
+| `get_postseason` | Read-Only | 라운드별 대진과 전적, 차전별 스코어·경기 ID |
+| `get_koreans` | Read-Only | 코리안 리거 추적 명단의 시즌 성적과 마지막 출전 |
+| `compare_players` | Read-Only | `players`에 지정한 선수 이름 또는 ID 문자열 2~4개 비교 |
+| `compare_teams` | Read-Only | `team` 기준 `opponent`와의 승패·득실점과 최근 맞대결 |
+
+시범경기 조회에는 `game_type="S"`를 지정하세요. MCP 프롬프트를 지원하는 클라이언트에서는 `morning-briefing`(선택 인자 `date`)과 `korean-leaguers-report`를 불러올 수 있습니다.
 
 > **보안 안내**: 모든 MCP 도구에는 `read_only_hint=True` / `destructive_hint=False` 어노테이션이 적용되어 있으며, 실제 코드에서도 로컬 `stdio` 전용·엄격한 입력 검증(Fail-Closed)·읽기 전용 조회만 허용합니다. 자세한 위협 모델과 취약점 제보 절차는 [SECURITY.md](./SECURITY.md)를 참고하세요.
 
@@ -158,7 +195,9 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 
 | 변수명 | 기본값 | 설명 |
 |---|---|---|
-| `BOXSCORE_SEASON_YEAR` | `2026` | 기본 조회 시즌 연도 |
+| `BOXSCORE_SEASON_YEAR` | 자동 | 기본 조회 시즌 고정(2020~2035). 명령에서 지정한 연도가 우선합니다. |
+| `BOXSCORE_FAVORITE_TEAMS` | 없음 | 데일리 브리핑에 우선 표시할 구단을 쉼표로 구분해 최대 10개 지정합니다. 예시 `LAD,SF` |
+| `BOXSCORE_FAVORITE_PLAYERS` | 없음 | MLB 선수 ID나 등록된 별칭을 쉼표로 구분해 최대 10명 지정합니다. 예시 `660271,이정후` |
 | `BOXSCORE_CACHE_DIR` | `~/.cache/boxscore` *(Windows: `%LOCALAPPDATA%\boxscore\Cache`)* | 로컬 단기 TTL 캐시 저장 경로 |
 
 ---
@@ -169,11 +208,13 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
+uv build
 ```
 
 - **자동 검증 (CI)**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Python 3.11~3.13 테스트·빌드·stdio MCP 핸드셰이크, 공개 MCP 정책 가드(`stdout` 오염·위험 호출·금지 URL·버전 동기화 검사), `pip-audit` 의존성 감사
 - **보안 정책**: [SECURITY.md](./SECURITY.md) · **기여 가이드**: [CONTRIBUTING.md](./CONTRIBUTING.md) · **에이전트/저장소 규칙**: [AGENTS.md](./AGENTS.md) · **행동 강령**: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
-- **MCP Registry 매니페스트**: [server.json](./server.json) (`io.github.CMListerine/boxscore`)
+- **릴리스** 버전 태그로 PyPI와 MCP Registry에 게시합니다. 최초 설정은 [배포 안내](./docs/RELEASING.md)를 확인하세요.
+- **MCP Registry 매니페스트** [server.json](./server.json) (`io.github.CMListerine/boxscore`)
 
 ---
 

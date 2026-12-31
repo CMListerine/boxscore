@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.CMListerine/boxscore",
   "title": "boxscore — 비공식 개인용 MLB 박스스코어 요점 정리 MCP",
-  "description": "Unofficial personal local MCP for MLB boxscore recaps, Korean players, standings, and leaders.",
-  "version": "0.2.0",
+  "description": "Unofficial local MLB recaps, previews, playoffs and player comparisons in Korean for personal use.",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/CMListerine/boxscore",
     "source": "github"
@@ -12,14 +12,33 @@
     {
       "registryType": "pypi",
       "identifier": "boxscore",
-      "version": "0.2.0",
+      "version": "0.3.0",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "BOXSCORE_SEASON_YEAR",
-          "description": "Default MLB season year to query (default: 2026).",
+          "description": "Override automatic season selection (previous season before Opening Day).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BOXSCORE_FAVORITE_TEAMS",
+          "description": "Up to 10 comma-separated teams to prioritize in daily summaries, e.g. LAD,SF.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BOXSCORE_FAVORITE_PLAYERS",
+          "description": "Up to 10 comma-separated MLB player IDs or known aliases for daily summaries, e.g. 660271,이정후.",
           "isRequired": false,
           "isSecret": false
         },

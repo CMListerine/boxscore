@@ -16,7 +16,11 @@ A **local, personal-use** **CLI · MCP server · Agent Skill** package powered b
 - **Daily Highlight & Issue Game Analysis (`daily`)**: Automatically scores and ranks notable games—walk-offs, extra innings, comebacks, slugfests, shutouts/pitchers' duels, multi-homer performances, and Korean MLB player appearances—with side-by-side team takeaways.
 - **Full Game Boxscore (`game`)**: Complete batting/pitching boxscores, inning-by-inning linescores, detailed team takeaways, and fact-based scoring timelines (without republishing MLBAM play-by-play prose).
 - **Team Season Recaps (`team`)**: Look up any of the 30 MLB clubs by abbreviation (`LAD`, `SF`), English name (`Dodgers`), Korean name (`다저스`), or team ID (`119`) for season stats, top 6 hitters/pitchers, and recent game-by-game recap timelines.
-- **Player Season Stats (`player`)**: Fetch any MLB player's regular-season and postseason batting/pitching stats in a single hydrated API call by Korean name (`오타니`, `이정후`), English name (`Shohei Ohtani`), or MLB player ID (`660271`).
+- **Player stats (`player`)** Search by name or MLB ID for regular-season and postseason totals. `--recent N` adds 1–15 games and summaries of the last 7 and 15 appearances. `--splits` shows results by opponent handedness, home/away, runners in scoring position and month. It excludes postseason totals.
+- **Upcoming games (`team --upcoming`)** Preview up to five games with start times in Korea Standard Time (KST), probable starters on both sides and their win–loss records and ERA when available.
+- **Postseason (`postseason`)** Follow each series from the Wild Card round through the World Series. Use a `game_id` from the results to open the full boxscore.
+- **Korean players (`koreans`)** Check the team, season stats and last appearance of every player on the watchlist, even on off days.
+- **Comparisons (`compare`)** Compare 2–4 players side by side or check the head-to-head record of two teams, including runs scored and allowed.
 - **Team Standings (`standings`)**: Division, Wild Card, and overall standings with AL/NL league filters.
 - **Individual Leaders (`leaders`)**: Hitting (`HR`, `AVG`, `RBI`, `OPS`, `H`, `SB`, etc.) and pitching (`ERA`, `W`, `SO`, `SV`, `WHIP`, `IP`) leaderboards with single-category filtering.
 - **Short-TTL Local Cache (`cache`)**: Keeps a short-lived SQLite cache (max 24 hours) in your user cache directory (`~/.cache/boxscore/mlb_cache.sqlite3`) to minimize redundant API calls without permanent data archiving.
@@ -45,6 +49,8 @@ uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
 uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
 ```
 
+Once version 0.3.0 is published on PyPI, use `uvx boxscore daily` for a recap and `uvx boxscore mcp` or `uvx --from boxscore boxscore-mcp` for the server. See the [release guide in Korean](./docs/RELEASING.md).
+
 ### 2) Install globally as a CLI tool
 
 ```bash
@@ -61,6 +67,10 @@ uv venv .venv && uv pip install --python .venv/bin/python -e .
 
 ## CLI Usage Examples
 
+Season stats default to the previous season until MLB’s scheduled regular-season opener. `--season` overrides this choice. Use `--spring` on `daily`, `team`, `player`, `koreans`, `compare players` or `compare teams` for spring training. The equivalent MCP argument is `game_type="S"`.
+
+`--date` follows MLB’s game date. The start time shown in KST may fall on the next day.
+
 ```bash
 # Daily recap for the default game date (Markdown)
 boxscore daily
@@ -70,6 +80,9 @@ boxscore daily --date 2026-09-27 --top 3 --format json
 
 # Games featuring Korean MLB players only
 boxscore daily --date 2026-09-27 --korean-only
+
+# Show your favorite teams and players first
+BOXSCORE_FAVORITE_TEAMS=LAD,SF BOXSCORE_FAVORITE_PLAYERS=660271,이정후 boxscore daily
 
 # Full boxscore & scoring timeline for a single game (find game_id from daily/team output)
 boxscore game 823164
@@ -81,6 +94,20 @@ boxscore team Dodgers
 # Individual player hitting & pitching stats (regular season + postseason)
 boxscore player "Shohei Ohtani" --season 2026
 boxscore player "Aaron Judge" --no-postseason
+
+# Recent appearances and situational splits
+boxscore player "Shohei Ohtani" --recent 5
+boxscore player 이정후 --recent 7 --splits
+
+# Postseason, upcoming games and spring training
+boxscore postseason --season 2026
+boxscore team LAD --upcoming --limit 3
+boxscore daily --spring --date 2026-03-10
+
+# Korean player report and comparisons
+boxscore koreans
+boxscore compare players "Shohei Ohtani" "Aaron Judge"
+boxscore compare teams LAD SF --season 2026
 
 # Standings (divisions / wildcard / overall / all)
 boxscore standings --view divisions
@@ -130,8 +157,14 @@ If installed locally, you can launch it even faster with `"command": "boxscore-m
 | `get_game_detail` | Read-Only | Full batting/pitching boxscore, linescore, team recaps, and fact-based scoring timeline |
 | `get_standings` | Read-Only | Division, Wild Card, and overall standings (AL/NL filterable) |
 | `get_leaders` | Read-Only | Hitting and pitching leaderboards (optional single-category filter) |
-| `get_team_recaps` | Read-Only | Team season record, top 6 hitters/pitchers, and recent/monthly game recap timeline |
-| `get_player_stats` | Read-Only | Player regular-season & postseason batting/pitching stats (Korean/English name or ID) |
+| `get_team_recaps` | Read-Only | Season profile and recent recaps, or previews with `include_upcoming=true` |
+| `get_player_stats` | Read-Only | Batting and pitching totals, game logs (`recent`) and splits (`splits`) |
+| `get_postseason` | Read-Only | Series records, game scores and IDs by round |
+| `get_koreans` | Read-Only | Season stats and last appearances for tracked Korean players |
+| `compare_players` | Read-Only | Season stats for 2–4 players by name or ID |
+| `compare_teams` | Read-Only | Head-to-head record, runs for and against, and the five latest meetings |
+
+Clients that support MCP prompts can request a daily briefing with `morning-briefing` (optional `date`) or a watchlist report with `korean-leaguers-report`. Both prompts request Korean summaries.
 
 > **Security Note**: Every MCP tool declares `read_only_hint=True` and `destructive_hint=False`, operates strictly over local `stdio`, enforces fail-closed input validation, and never writes outside the short-TTL cache DB. See [SECURITY.md](./SECURITY.md) for the full threat model and vulnerability reporting process.
 
@@ -160,7 +193,9 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 
 | Variable | Default | Description |
 |---|---|---|
-| `BOXSCORE_SEASON_YEAR` | `2026` | Default MLB season year |
+| `BOXSCORE_SEASON_YEAR` | Auto | Override the default season (2020–2035) |
+| `BOXSCORE_FAVORITE_TEAMS` | Unset | Prioritize up to 10 teams in `daily`, separated by commas, e.g. `LAD,SF` |
+| `BOXSCORE_FAVORITE_PLAYERS` | Unset | Prioritize up to 10 players in `daily` by MLB ID or known alias, e.g. `660271,이정후` |
 | `BOXSCORE_CACHE_DIR` | `~/.cache/boxscore` *(Windows: `%LOCALAPPDATA%\boxscore\Cache`)* | Directory for the local short-TTL SQLite cache |
 
 ---
@@ -171,6 +206,7 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
+uv build
 ```
 
 - **Automated CI**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Python 3.11–3.13 test/build matrix, stdio MCP handshake verification, public MCP policy guard (`stdout` hygiene, forbidden calls/URLs, version sync), and `pip-audit`
