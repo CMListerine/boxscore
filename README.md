@@ -1,5 +1,7 @@
 # boxscore — 비공식 개인용 MLB 박스스코어 요점 정리 CLI · MCP · Agent Skill
 
+**한국어** | [English](./README.en.md) | [日本語](./README.ja.md) | [ภาษาไทย](./README.th.md) | [Tiếng Việt](./README.vi.md) | [Bahasa Indonesia](./README.id.md)
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
@@ -164,7 +166,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 ```
 
 - **자동 검증 (CI)**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Python 3.11~3.13 테스트·빌드·stdio MCP 핸드셰이크, 공개 MCP 정책 가드(`stdout` 오염·위험 호출·금지 URL·버전 동기화 검사), `pip-audit` 의존성 감사
-- **보안 정책**: [SECURITY.md](./SECURITY.md) · **기여 가이드**: [CONTRIBUTING.md](./CONTRIBUTING.md) · **에이전트/저장소 규칙**: [AGENTS.md](./AGENTS.md)
+- **보안 정책**: [SECURITY.md](./SECURITY.md) · **기여 가이드**: [CONTRIBUTING.md](./CONTRIBUTING.md) · **에이전트/저장소 규칙**: [AGENTS.md](./AGENTS.md) · **행동 강령**: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
 - **MCP Registry 매니페스트**: [server.json](./server.json) (`io.github.CMListerine/boxscore`)
 
 ---
