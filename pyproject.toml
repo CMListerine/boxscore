@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "boxscore"
+version = "0.1.0"
+description = "비공식 개인용 메이저리그(MLB) 박스스코어 요점 정리 CLI 및 MCP 서버 (MLB-StatsAPI 기반)"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["mlb", "baseball", "boxscore", "mcp", "agent-skill", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "MLB-StatsAPI>=1.9.0",
+    "mcp>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+boxscore = "boxscore.cli:main"
+boxscore-mcp = "boxscore.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/CMListerine/boxscore"
+Repository = "https://github.com/CMListerine/boxscore"
+Issues = "https://github.com/CMListerine/boxscore/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["boxscore"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

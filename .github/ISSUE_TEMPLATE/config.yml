@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 보안 취약점 비공개 제보 (Security Advisory)
+    url: https://github.com/CMListerine/boxscore/security/advisories/new
+    about: 보안 취약점은 공개 이슈가 아닌 GitHub Security Advisory로 비공개 제보해 주세요.

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "boxscore": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/CMListerine/boxscore",
+        "boxscore-mcp"
+      ]
+    }
+  }
+}

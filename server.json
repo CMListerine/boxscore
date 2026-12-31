@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.CMListerine/boxscore",
+  "title": "boxscore — 비공식 개인용 MLB 박스스코어 요점 정리 MCP",
+  "description": "Unofficial personal local MCP for MLB boxscore recaps, Korean players, standings, and leaders.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/CMListerine/boxscore",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "boxscore",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BOXSCORE_SEASON_YEAR",
+          "description": "Default MLB season year to query (default: 2026).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BOXSCORE_CACHE_DIR",
+          "description": "Optional override directory for short-TTL (max 24h) local SQLite cache.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

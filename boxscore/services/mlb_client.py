@@ -1,0 +1,757 @@
+"""toddrob99/MLB-StatsAPI 래퍼 서비스 — 보수적 동시성(non-bulk) + 단기 TTL 캐시."""
+
+from __future__ import annotations
+
+import datetime
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
+
+import statsapi
+
+from boxscore.core.cache import cache
+from boxscore.core.constants import (
+    DEFAULT_FALLBACK_DATE,
+    DIVISION_META,
+    DIVISION_ORDER,
+    HITTING_LEADER_CATEGORIES,
+    KOREAN_PLAYERS,
+    LEGAL_NOTICE,
+    LIVE_CACHE_TTL_SECONDS,
+    PITCHING_LEADER_CATEGORIES,
+    QUICK_DATES,
+    SEASON_END,
+    SEASON_START,
+    SEASON_YEAR,
+    SHORT_CACHE_TTL_SECONDS,
+    STANDINGS_CACHE_TTL_SECONDS,
+    TEAMS_META,
+    get_team_meta,
+    resolve_leader_category,
+    resolve_team_id,
+)
+from boxscore.services.summarizer import FINAL_STATUSES, analyze_game, format_full_boxscore
+
+# 보수적 동시성 제한 (non-bulk 이용 원칙 준수)
+_EXECUTOR = ThreadPoolExecutor(max_workers=4)
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_date(date_str: str) -> str:
+    s = date_str.strip()
+    if not _DATE_RE.match(s):
+        raise ValueError(f"날짜 형식은 YYYY-MM-DD여야 합니다 (입력값: '{date_str}').")
+    # 유효한 달력 날짜인지 검증
+    datetime.date.fromisoformat(s)
+    return s
+
+
+def _fetch_schedule_with_linescores(date_str: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    """statsapi.schedule + hydrate된 linescore 맵을 조회."""
+    sched = statsapi.schedule(date=date_str)
+    linescores: dict[int, dict[str, Any]] = {}
+    try:
+        raw = statsapi.get(
+            "schedule",
+            {"date": date_str, "sportId": 1, "hydrate": "linescore"},
+        )
+        for d in raw.get("dates", []):
+            for g in d.get("games", []):
+                pk = g.get("gamePk")
+                if pk and g.get("linescore"):
+                    linescores[int(pk)] = g["linescore"]
+    except Exception:
+        pass
+    return sched, linescores
+
+
+def _fetch_game_artifacts(game_id: int, is_final: bool) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """단일 경기의 boxscore_data와 game_scoring_play_data를 단기 TTL 캐시 우선 조회."""
+    cache_key = f"game_raw:{game_id}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached.get("box"), cached.get("scoring")
+
+    box: dict[str, Any] | None = None
+    scoring: dict[str, Any] | None = None
+    try:
+        box = statsapi.boxscore_data(game_id)
+    except Exception:
+        box = None
+    try:
+        scoring = statsapi.game_scoring_play_data(game_id)
+    except Exception:
+        scoring = None
+
+    if box is not None or scoring is not None:
+        ttl = SHORT_CACHE_TTL_SECONDS if is_final else LIVE_CACHE_TTL_SECONDS
+        cache.set(cache_key, {"box": box, "scoring": scoring}, ttl_seconds=ttl)
+    return box, scoring
+
+
+def _get_active_season_dates(season: int = SEASON_YEAR) -> list[str]:
+    """해당 시즌 경기가 있는 날짜 목록(정렬됨)을 단기 캐시."""
+    cache_key = f"season_dates:{season}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        raw = statsapi.get(
+            "schedule",
+            {
+                "startDate": f"{season}-03-01",
+                "endDate": f"{season}-11-10",
+                "sportId": 1,
+                "fields": "dates,date,totalGames",
+            },
+        )
+        dates = sorted(
+            d["date"]
+            for d in raw.get("dates", [])
+            if d.get("totalGames", 0) > 0 and d.get("date")
+        )
+        if dates:
+            cache.set(cache_key, dates, ttl_seconds=3600 * 6)
+            return dates
+    except Exception:
+        pass
+    return []
+
+
+def get_meta() -> dict[str, Any]:
+    """시즌 메타, 기본 날짜, 30개 팀 목록, 코리안 리거, 리더 부문 및 법적 고지 반환."""
+    today = datetime.date.today().isoformat()
+    active_dates = _get_active_season_dates(SEASON_YEAR)
+
+    if today in active_dates:
+        default_date = today
+        default_date_note = f"오늘({today}) 경기 기준"
+    else:
+        default_date = DEFAULT_FALLBACK_DATE
+        default_date_note = (
+            f"오늘({today})은 정규 일정이 없어 {SEASON_YEAR} 정규시즌 최종일({DEFAULT_FALLBACK_DATE}) 기준으로 표시합니다."
+        )
+
+    teams_list = [get_team_meta(tid) for tid in sorted(TEAMS_META.keys(), key=lambda i: TEAMS_META[i]["name_ko"])]
+    return {
+        "season": SEASON_YEAR,
+        "season_start": SEASON_START,
+        "season_end": SEASON_END,
+        "today": today,
+        "default_date": default_date,
+        "default_date_note": default_date_note,
+        "quick_dates": QUICK_DATES,
+        "divisions": [DIVISION_META[d] for d in DIVISION_ORDER],
+        "teams": teams_list,
+        "korean_players": [{"person_id": pid, "name_ko": name} for pid, name in KOREAN_PLAYERS.items()],
+        "hitting_categories": HITTING_LEADER_CATEGORIES,
+        "pitching_categories": PITCHING_LEADER_CATEGORIES,
+        "legal_notice": LEGAL_NOTICE,
+    }
+
+
+def _find_adjacent_dates(date_str: str) -> tuple[str | None, str | None]:
+    year = int(date_str[:4])
+    dates = _get_active_season_dates(year)
+    if not dates:
+        try:
+            dt = datetime.date.fromisoformat(date_str)
+            return (dt - datetime.timedelta(days=1)).isoformat(), (dt + datetime.timedelta(days=1)).isoformat()
+        except ValueError:
+            return None, None
+    prev_d = None
+    next_d = None
+    for d in dates:
+        if d < date_str:
+            prev_d = d
+        elif d > date_str:
+            next_d = d
+            break
+    return prev_d, next_d
+
+
+def get_daily_summary(
+    date_str: str | None = None,
+    refresh: bool = False,
+    korean_only: bool = False,
+) -> dict[str, Any]:
+    """특정 날짜(미지정 시 기본 경기일)의 전체 경기 박스스코어 분석, 팀별 요점, 이슈 경기 순위 반환."""
+    resolved_note: str | None = None
+    if not date_str or date_str.strip().lower() == "today":
+        meta = get_meta()
+        target_date = meta["default_date"]
+        resolved_note = meta["default_date_note"]
+    else:
+        target_date = _validate_date(date_str)
+
+    cache_key = f"daily_summary:{target_date}"
+    payload: dict[str, Any] | None = None
+    if not refresh:
+        payload = cache.get(cache_key)
+
+    if payload is None:
+        sched, linescores = _fetch_schedule_with_linescores(target_date)
+        prev_date, next_date = _find_adjacent_dates(target_date)
+
+        if not sched:
+            payload = {
+                "date": target_date,
+                "prev_date": prev_date,
+                "next_date": next_date,
+                "total_games": 0,
+                "final_games": 0,
+                "total_hrs": 0,
+                "daily_highlights": {
+                    "top_batter": None,
+                    "top_pitcher": None,
+                    "korean_players": [],
+                },
+                "issues": [],
+                "games": [],
+            }
+            cache.set(cache_key, payload, ttl_seconds=300)
+        else:
+            futures = {}
+            for g in sched:
+                gid = g["game_id"]
+                is_final = g.get("status") in FINAL_STATUSES
+                if is_final or g.get("status") in {"In Progress", "Warmup", "Delayed", "Manager challenge"}:
+                    futures[_EXECUTOR.submit(_fetch_game_artifacts, gid, is_final)] = gid
+
+            artifacts: dict[int, tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
+            for fut in as_completed(futures):
+                gid = futures[fut]
+                try:
+                    artifacts[gid] = fut.result()
+                except Exception:
+                    artifacts[gid] = (None, None)
+
+            analyzed_games: list[dict[str, Any]] = []
+            for g in sched:
+                gid = g["game_id"]
+                box, scoring = artifacts.get(gid, (None, None))
+                ls = linescores.get(gid)
+                analyzed_games.append(analyze_game(g, box, ls, scoring))
+
+            issues = sorted(
+                analyzed_games,
+                key=lambda x: (x["issue_score"], x["away"]["score"] + x["home"]["score"]),
+                reverse=True,
+            )
+
+            best_batter: dict[str, Any] | None = None
+            best_pitcher: dict[str, Any] | None = None
+            korean_watch: list[dict[str, Any]] = []
+
+            for g in analyzed_games:
+                for recap in (g["away_recap"], g["home_recap"]):
+                    bm = recap.get("batting_mvp")
+                    if bm and (best_batter is None or bm["impact"] > best_batter["impact"]):
+                        best_batter = {
+                            **bm,
+                            "team_ko": recap["short_ko"],
+                            "team_abbr": recap["abbr"],
+                            "game_id": g["game_id"],
+                        }
+                    pm = recap.get("pitching_mvp")
+                    if pm and (best_pitcher is None or pm["score"] > best_pitcher["score"]):
+                        best_pitcher = {
+                            **pm,
+                            "team_ko": recap["short_ko"],
+                            "team_abbr": recap["abbr"],
+                            "game_id": g["game_id"],
+                        }
+                    for kp in recap.get("korean_players", []):
+                        korean_watch.append(
+                            {
+                                **kp,
+                                "team_ko": recap["short_ko"],
+                                "team_abbr": recap["abbr"],
+                                "game_id": g["game_id"],
+                            }
+                        )
+
+            all_final = all(g["is_final"] for g in analyzed_games) and len(analyzed_games) > 0
+            payload = {
+                "date": target_date,
+                "prev_date": prev_date,
+                "next_date": next_date,
+                "total_games": len(analyzed_games),
+                "final_games": sum(1 for g in analyzed_games if g["is_final"]),
+                "total_hrs": sum(g["total_hrs"] for g in analyzed_games),
+                "daily_highlights": {
+                    "top_batter": best_batter,
+                    "top_pitcher": best_pitcher,
+                    "korean_players": korean_watch,
+                },
+                "issues": issues,
+                "games": analyzed_games,
+            }
+            cache.set(cache_key, payload, ttl_seconds=SHORT_CACHE_TTL_SECONDS if all_final else LIVE_CACHE_TTL_SECONDS)
+
+    result = dict(payload)
+    if resolved_note:
+        result["date_note"] = resolved_note
+    if korean_only:
+        ko_games = [g for g in result["games"] if g.get("korean_players")]
+        ko_issues = [g for g in result["issues"] if g.get("korean_players")]
+        result["games"] = ko_games
+        result["issues"] = ko_issues
+        result["filtered_korean_only"] = True
+    return result
+
+
+def get_game_detail(game_id: int) -> dict[str, Any]:
+    """단일 경기의 전체 박스스코어, 라인스코어, 사실 기반 한국어 득점 흐름 및 팀별 요점 반환."""
+    cache_key = f"game_detail:{game_id}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    sched = statsapi.schedule(game_id=game_id)
+    if not sched:
+        raise ValueError(f"경기(game_id={game_id})를 찾을 수 없습니다.")
+    game_sched = sched[0]
+    is_final = game_sched.get("status") in FINAL_STATUSES
+
+    box, scoring = _fetch_game_artifacts(game_id, is_final)
+    linescore = None
+    try:
+        linescore = statsapi.get("game_linescore", {"gamePk": game_id})
+    except Exception:
+        linescore = None
+
+    summary = analyze_game(game_sched, box, linescore, scoring)
+    detail = format_full_boxscore(summary, box, scoring)
+
+    cache.set(cache_key, detail, ttl_seconds=SHORT_CACHE_TTL_SECONDS if is_final else LIVE_CACHE_TTL_SECONDS)
+    return detail
+
+
+def get_standings(
+    season: int = SEASON_YEAR,
+    view: str = "all",
+    league: str = "all",
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """시즌 지구별 / 와일드카드 / 전체 순위 데이터 조회."""
+    cache_key = f"standings:{season}"
+    base: dict[str, Any] | None = None
+    if not refresh:
+        base = cache.get(cache_key)
+
+    if base is None:
+        raw = statsapi.get(
+            "standings",
+            {
+                "leagueId": "103,104",
+                "season": season,
+                "standingsTypes": "regularSeason",
+                "hydrate": "team",
+            },
+        )
+
+        divisions_map: dict[int, list[dict[str, Any]]] = {}
+        all_teams: list[dict[str, Any]] = []
+
+        for rec in raw.get("records", []):
+            div_id = rec.get("division", {}).get("id")
+            div_info = DIVISION_META.get(div_id, {"id": div_id, "league": "PRO", "name_ko": "-", "league_ko": "-"})
+            div_rows: list[dict[str, Any]] = []
+            for tr in rec.get("teamRecords", []):
+                team = tr.get("team", {})
+                tid = team.get("id")
+                meta = get_team_meta(tid, team.get("name", ""), team.get("abbreviation", ""))
+                splits = {
+                    s.get("type"): f"{s.get('wins', 0)}-{s.get('losses', 0)}"
+                    for s in tr.get("records", {}).get("splitRecords", [])
+                }
+                row = {
+                    "team_id": tid,
+                    "abbr": meta["abbr"],
+                    "name": meta["name"],
+                    "name_ko": meta["name_ko"],
+                    "short_ko": meta["short_ko"],
+                    "league": div_info["league"],
+                    "league_ko": div_info["league_ko"],
+                    "division_id": div_id,
+                    "division_ko": div_info["name_ko"],
+                    "div_rank": int(tr.get("divisionRank", 0) or 0),
+                    "league_rank": int(tr.get("leagueRank", 0) or 0),
+                    "sport_rank": int(tr.get("sportRank", 0) or 0),
+                    "w": int(tr.get("wins", 0) or 0),
+                    "l": int(tr.get("losses", 0) or 0),
+                    "pct": tr.get("winningPercentage", ".000"),
+                    "pct_num": float(tr.get("winningPercentage", "0") or 0),
+                    "gb": tr.get("divisionGamesBack", "-"),
+                    "wc_gb": tr.get("wildCardGamesBack", "-"),
+                    "wc_rank": tr.get("wildCardRank", "-"),
+                    "streak": tr.get("streak", {}).get("streakCode", "-"),
+                    "l10": splits.get("lastTen", "-"),
+                    "home": splits.get("home", "-"),
+                    "away": splits.get("away", "-"),
+                    "rs": int(tr.get("runsScored", 0) or 0),
+                    "ra": int(tr.get("runsAllowed", 0) or 0),
+                    "diff": int(tr.get("runDifferential", 0) or 0),
+                    "clinch": tr.get("clinchIndicator", ""),
+                    "division_leader": bool(tr.get("divisionLeader", False)),
+                    "has_wildcard": bool(tr.get("hasWildcard", False)),
+                }
+                div_rows.append(row)
+                all_teams.append(row)
+            divisions_map[div_id] = div_rows
+
+        divisions = [
+            {
+                **DIVISION_META[div_id],
+                "teams": divisions_map.get(div_id, []),
+            }
+            for div_id in DIVISION_ORDER
+            if div_id in divisions_map
+        ]
+
+        wildcard = {
+            "AL": sorted(
+                [t for t in all_teams if t["league"] == "AL" and not t["division_leader"]],
+                key=lambda x: (-x["pct_num"], -x["w"], x["l"]),
+            ),
+            "NL": sorted(
+                [t for t in all_teams if t["league"] == "NL" and not t["division_leader"]],
+                key=lambda x: (-x["pct_num"], -x["w"], x["l"]),
+            ),
+        }
+
+        overall = sorted(all_teams, key=lambda x: (-x["pct_num"], -x["diff"], -x["w"]))
+
+        base = {
+            "season": season,
+            "divisions": divisions,
+            "wildcard": wildcard,
+            "overall": overall,
+            "by_team": {str(t["team_id"]): t for t in all_teams},
+        }
+        cache.set(cache_key, base, ttl_seconds=STANDINGS_CACHE_TTL_SECONDS)
+
+    norm_league = league.upper() if league.upper() in ("AL", "NL") else "ALL"
+    norm_view = view.lower() if view.lower() in ("all", "divisions", "wildcard", "overall") else "all"
+
+    divisions_out = base["divisions"]
+    wildcard_out = base["wildcard"]
+    overall_out = base["overall"]
+    if norm_league in ("AL", "NL"):
+        divisions_out = [d for d in divisions_out if d["league"] == norm_league]
+        wildcard_out = {norm_league: wildcard_out.get(norm_league, [])}
+        overall_out = [t for t in overall_out if t["league"] == norm_league]
+
+    payload: dict[str, Any] = {
+        "season": season,
+        "view": norm_view,
+        "league": norm_league,
+    }
+    if norm_view in ("all", "divisions"):
+        payload["divisions"] = divisions_out
+    if norm_view in ("all", "wildcard"):
+        payload["wildcard"] = wildcard_out
+    if norm_view in ("all", "overall"):
+        payload["overall"] = overall_out
+    if norm_view == "all" and norm_league == "ALL":
+        payload["by_team"] = base["by_team"]
+    return payload
+
+
+def get_leaders(
+    season: int = SEASON_YEAR,
+    group: str = "hitting",
+    league: str = "all",
+    category: str | None = None,
+    limit: int = 10,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """시즌 타자/투수 개인별 부문 순위 (전체 / AL / NL, 선택적 단일 부문 필터)."""
+    norm_group = "pitching" if group.lower() == "pitching" else "hitting"
+    norm_league = league.upper() if league.upper() in ("AL", "NL") else "ALL"
+    clamped_limit = min(max(int(limit), 3), 50)
+    selected_cat = resolve_leader_category(category, norm_group) if category else None
+
+    cache_key = f"leaders:{season}:{norm_group}:{norm_league}:{clamped_limit}"
+    base: dict[str, Any] | None = None
+    if not refresh:
+        base = cache.get(cache_key)
+
+    if base is None:
+        cats = PITCHING_LEADER_CATEGORIES if norm_group == "pitching" else HITTING_LEADER_CATEGORIES
+        params: dict[str, Any] = {
+            "leaderCategories": ",".join(c["key"] for c in cats),
+            "season": season,
+            "limit": clamped_limit,
+            "sportId": 1,
+            "statGroup": norm_group,
+        }
+        if norm_league == "AL":
+            params["leagueId"] = 103
+        elif norm_league == "NL":
+            params["leagueId"] = 104
+
+        raw = statsapi.get("stats_leaders", params)
+        by_api_key: dict[str, list[dict[str, Any]]] = {}
+        for entry in raw.get("leagueLeaders", []):
+            cat_name = entry.get("leaderCategory", "")
+            rows: list[dict[str, Any]] = []
+            for item in entry.get("leaders", []):
+                person = item.get("person", {})
+                team = item.get("team", {})
+                pid = int(person.get("id", 0) or 0)
+                tid = int(team.get("id", 0) or 0)
+                tmeta = get_team_meta(tid, team.get("name", ""))
+                ko_name = KOREAN_PLAYERS.get(pid)
+                rows.append(
+                    {
+                        "rank": item.get("rank"),
+                        "value": item.get("value", ""),
+                        "person_id": pid,
+                        "name": person.get("fullName", ""),
+                        "name_ko": ko_name,
+                        "is_korean": ko_name is not None,
+                        "team_id": tid,
+                        "team_abbr": tmeta["abbr"],
+                        "team_ko": tmeta["short_ko"],
+                        "league": item.get("league", {}).get("name", tmeta["league"]),
+                    }
+                )
+            by_api_key[cat_name] = rows
+
+        categories_payload = []
+        for c in cats:
+            leaders_list = by_api_key.get(c["api_key"]) or by_api_key.get(c["key"]) or []
+            categories_payload.append(
+                {
+                    "key": c["key"],
+                    "label": c["label"],
+                    "abbr": c["abbr"],
+                    "champion": leaders_list[0] if leaders_list else None,
+                    "leaders": leaders_list,
+                }
+            )
+
+        base = {
+            "season": season,
+            "group": norm_group,
+            "league": norm_league,
+            "limit": clamped_limit,
+            "categories": categories_payload,
+        }
+        cache.set(cache_key, base, ttl_seconds=STANDINGS_CACHE_TTL_SECONDS)
+
+    if selected_cat is not None:
+        return {
+            **base,
+            "categories": [c for c in base["categories"] if c["key"] == selected_cat["key"]],
+        }
+    return base
+
+
+def _fetch_team_season_profile(team_id: int, season: int = SEASON_YEAR) -> dict[str, Any]:
+    """팀의 시즌 팀 타격/투구 스탯 + 주요 타자·투수 Top 6 추출."""
+    cache_key = f"team_profile:{season}:{team_id}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    hitting_stat: dict[str, Any] = {}
+    pitching_stat: dict[str, Any] = {}
+    top_hitters: list[dict[str, Any]] = []
+    top_pitchers: list[dict[str, Any]] = []
+
+    try:
+        hs = statsapi.get(
+            "teams_stats",
+            {"season": season, "sportIds": 1, "stats": "season", "group": "hitting", "teamIds": team_id},
+        )
+        if hs.get("stats") and hs["stats"][0].get("splits"):
+            hitting_stat = hs["stats"][0]["splits"][0].get("stat", {})
+    except Exception:
+        pass
+
+    try:
+        ps = statsapi.get(
+            "teams_stats",
+            {"season": season, "sportIds": 1, "stats": "season", "group": "pitching", "teamIds": team_id},
+        )
+        if ps.get("stats") and ps["stats"][0].get("splits"):
+            pitching_stat = ps["stats"][0]["splits"][0].get("stat", {})
+    except Exception:
+        pass
+
+    try:
+        roster_raw = statsapi.get(
+            "team_roster",
+            {
+                "teamId": team_id,
+                "season": season,
+                "rosterType": "fullSeason",
+                "hydrate": f"person(stats(type=season,season={season},group=[hitting,pitching]))",
+            },
+        )
+        hitters_buf = []
+        pitchers_buf = []
+        for entry in roster_raw.get("roster", []):
+            person = entry.get("person", {})
+            pid = int(person.get("id", 0) or 0)
+            pos = entry.get("position", {}).get("abbreviation", "")
+            ko_name = KOREAN_PLAYERS.get(pid)
+            for st_block in person.get("stats", []):
+                grp = st_block.get("group", {}).get("displayName", "")
+                splits = st_block.get("splits", [])
+                if not splits:
+                    continue
+                stat = splits[0].get("stat", {})
+                if grp == "hitting" and int(stat.get("plateAppearances", 0) or 0) >= 150:
+                    hitters_buf.append(
+                        {
+                            "person_id": pid,
+                            "name": person.get("fullName", ""),
+                            "name_ko": ko_name,
+                            "position": pos,
+                            "avg": stat.get("avg", ".000"),
+                            "hr": int(stat.get("homeRuns", 0) or 0),
+                            "rbi": int(stat.get("rbi", 0) or 0),
+                            "ops": stat.get("ops", ".000"),
+                            "ops_num": float(stat.get("ops", "0") or 0),
+                            "sb": int(stat.get("stolenBases", 0) or 0),
+                        }
+                    )
+                elif grp == "pitching" and float(stat.get("inningsPitched", "0") or 0) >= 40:
+                    pitchers_buf.append(
+                        {
+                            "person_id": pid,
+                            "name": person.get("fullName", ""),
+                            "name_ko": ko_name,
+                            "position": pos,
+                            "era": stat.get("era", "-"),
+                            "era_num": float(stat.get("era", "99") or 99),
+                            "w": int(stat.get("wins", 0) or 0),
+                            "l": int(stat.get("losses", 0) or 0),
+                            "so": int(stat.get("strikeOuts", 0) or 0),
+                            "sv": int(stat.get("saves", 0) or 0),
+                            "ip": stat.get("inningsPitched", "0.0"),
+                            "whip": stat.get("whip", "-"),
+                        }
+                    )
+        top_hitters = sorted(hitters_buf, key=lambda x: (-x["ops_num"], -x["hr"]))[:6]
+        top_pitchers = sorted(pitchers_buf, key=lambda x: (x["era_num"], -x["so"]))[:6]
+    except Exception:
+        pass
+
+    profile = {
+        "hitting": {
+            "avg": hitting_stat.get("avg", "-"),
+            "ops": hitting_stat.get("ops", "-"),
+            "hr": hitting_stat.get("homeRuns", 0),
+            "runs": hitting_stat.get("runs", 0),
+            "hits": hitting_stat.get("hits", 0),
+            "sb": hitting_stat.get("stolenBases", 0),
+        },
+        "pitching": {
+            "era": pitching_stat.get("era", "-"),
+            "whip": pitching_stat.get("whip", "-"),
+            "so": pitching_stat.get("strikeOuts", 0),
+            "saves": pitching_stat.get("saves", 0),
+            "shutouts": pitching_stat.get("shutouts", 0),
+        },
+        "top_hitters": top_hitters,
+        "top_pitchers": top_pitchers,
+    }
+    cache.set(cache_key, profile, ttl_seconds=1800)
+    return profile
+
+
+def get_team_recaps(
+    team: int | str,
+    season: int = SEASON_YEAR,
+    month: int | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """특정 팀(ID/약어/한글명/영문명)의 시즌 성적, 핵심 선수, 경기별 박스스코어 요점 타임라인."""
+    team_id = resolve_team_id(team)
+    team_meta = get_team_meta(team_id)
+    standings = get_standings(season=season, view="all", league="all")
+    standing_row = standings.get("by_team", {}).get(str(team_id))
+    profile = _fetch_team_season_profile(team_id, season=season)
+
+    if month is not None:
+        if not (3 <= month <= 10):
+            raise ValueError("month는 3~10 사이의 정수여야 합니다.")
+        start_d = f"{season}-{month:02d}-01"
+        if month == 10:
+            end_d = f"{season}-10-31"
+        else:
+            next_m = datetime.date(season, month + 1, 1) - datetime.timedelta(days=1)
+            end_d = next_m.isoformat()
+    else:
+        start_d = f"{season}-03-20"
+        end_d = f"{season}-11-05"
+
+    sched_cache_key = f"team_sched:{season}:{team_id}:{start_d}:{end_d}"
+    sched = cache.get(sched_cache_key)
+    if sched is None:
+        sched = statsapi.schedule(start_date=start_d, end_date=end_d, team=team_id)
+        cache.set(sched_cache_key, sched, ttl_seconds=STANDINGS_CACHE_TTL_SECONDS)
+
+    final_games = [g for g in sched if g.get("status") in FINAL_STATUSES]
+    target_limit = min(max(int(limit), 1), 15)
+    selected_games = list(reversed(final_games))[:target_limit]
+
+    def _build_one(g: dict[str, Any]) -> dict[str, Any]:
+        gid = g["game_id"]
+        box, scoring = _fetch_game_artifacts(gid, True)
+        ls_key = f"linescore:{gid}"
+        ls = cache.get(ls_key)
+        if ls is None:
+            try:
+                ls = statsapi.get("game_linescore", {"gamePk": gid})
+                cache.set(ls_key, ls, ttl_seconds=SHORT_CACHE_TTL_SECONDS)
+            except Exception:
+                ls = None
+        analyzed = analyze_game(g, box, ls, scoring)
+        is_home = analyzed["home"]["id"] == team_id
+        team_recap = analyzed["home_recap"] if is_home else analyzed["away_recap"]
+        opp_info = analyzed["away"] if is_home else analyzed["home"]
+        team_score = analyzed["home"]["score"] if is_home else analyzed["away"]["score"]
+        opp_score = analyzed["away"]["score"] if is_home else analyzed["home"]["score"]
+        return {
+            "game_id": gid,
+            "game_date": analyzed["game_date"],
+            "game_type_ko": analyzed["game_type_ko"],
+            "is_home": is_home,
+            "home_away_label": "홈" if is_home else "원정",
+            "team_score": team_score,
+            "opp_score": opp_score,
+            "opponent": {
+                "id": opp_info["id"],
+                "abbr": opp_info["abbr"],
+                "name_ko": opp_info["name_ko"],
+                "short_ko": opp_info["short_ko"],
+            },
+            "issue_tags": analyzed["issue_tags"],
+            "recap": team_recap,
+            "linescore": analyzed["linescore"],
+        }
+
+    futures = [_EXECUTOR.submit(_build_one, g) for g in selected_games]
+    recap_items: list[dict[str, Any]] = []
+    for fut in futures:
+        try:
+            recap_items.append(fut.result())
+        except Exception:
+            pass
+
+    return {
+        "season": season,
+        "month": month,
+        "team": team_meta,
+        "standing": standing_row,
+        "profile": profile,
+        "total_games_in_range": len(final_games),
+        "recaps": recap_items,
+    }

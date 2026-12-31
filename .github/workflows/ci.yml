@@ -1,0 +1,183 @@
+name: CI & Public MCP Policy Guard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test, Build & MCP Handshake (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          uv venv --python ${{ matrix.python-version }} .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+
+      - name: Run unit and MCP tests
+        run: .venv/bin/pytest -v
+
+      - name: Verify stdio MCP initialize & tools/list handshake
+        run: |
+          .venv/bin/python - <<'EOF'
+          import asyncio
+          from mcp.client.session import ClientSession
+          from mcp.client.stdio import StdioServerParameters, stdio_client
+
+          async def main():
+              params = StdioServerParameters(command=".venv/bin/boxscore-mcp", args=[])
+              async with stdio_client(params) as (read_stream, write_stream):
+                  async with ClientSession(read_stream, write_stream) as session:
+                      init_res = await session.initialize()
+                      assert init_res.server_info.name == "boxscore"
+                      tools = (await session.list_tools()).tools
+                      assert len(tools) == 6
+                      for t in tools:
+                          assert t.annotations is not None
+                          assert t.annotations.read_only_hint is True
+                          assert t.annotations.destructive_hint is False
+
+          asyncio.run(main())
+          EOF
+
+      - name: Build sdist and wheel
+        run: uv build
+
+  mcp-policy-guard:
+    name: Public MCP Security, Compliance & Metadata Guard
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enforce public MCP, stdout hygiene, and MLBAM compliance rules
+        run: |
+          python - <<'EOF'
+          import ast
+          import json
+          import re
+          import tomllib
+          from pathlib import Path
+
+          root = Path(".")
+
+          # 1. 필수 거버넌스 및 스킬 파일 존재 확인
+          required_files = [
+              "LICENSE",
+              "README.md",
+              "SECURITY.md",
+              "CONTRIBUTING.md",
+              "CODE_OF_CONDUCT.md",
+              "AGENTS.md",
+              "server.json",
+              "skills/boxscore/SKILL.md",
+              "examples/mcp_config.json",
+          ]
+          for rel in required_files:
+              assert (root / rel).is_file(), f"필수 파일 누락: {rel}"
+
+          # 2. GPLv3 라이선스 확인
+          license_text = (root / "LICENSE").read_text(encoding="utf-8")
+          assert "GNU GENERAL PUBLIC LICENSE" in license_text and "Version 3" in license_text
+
+          # 3. 버전 일치 확인 (pyproject.toml == boxscore/__init__.py == server.json)
+          pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+          pkg_version = pyproject["project"]["version"]
+          init_text = (root / "boxscore/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+          assert m and m.group(1) == pkg_version, "boxscore/__init__.py 버전 불일치"
+
+          server_meta = json.loads((root / "server.json").read_text(encoding="utf-8"))
+          assert server_meta["version"] == pkg_version, "server.json 버전 불일치"
+          assert server_meta["name"] == "io.github.CMListerine/boxscore"
+          assert 1 <= len(server_meta.get("description", "")) <= 100, "server.json description 길이(1~100자) 초과"
+          for pkg in server_meta.get("packages", []):
+              assert pkg["version"] == pkg_version, "server.json packages 버전 불일치"
+              assert pkg["transport"]["type"] == "stdio", "로컬 stdio 전송만 허용됩니다."
+
+          # 4. examples/mcp_config.json 유효성 및 플레이스홀더 잔존 검사
+          mcp_example = json.loads((root / "examples/mcp_config.json").read_text(encoding="utf-8"))
+          assert "boxscore" in mcp_example.get("mcpServers", {})
+          for rel in ("pyproject.toml", "README.md", "skills/boxscore/SKILL.md", "examples/mcp_config.json", "server.json"):
+              assert "<GITHUB_USER>" not in (root / rel).read_text(encoding="utf-8"), f"플레이스홀더 잔존: {rel}"
+
+          # 5. mcp_server.py stdout 오염(print 호출) 금지 검사
+          mcp_ast = ast.parse((root / "boxscore/mcp_server.py").read_text(encoding="utf-8"))
+          for node in ast.walk(mcp_ast):
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
+                  raise AssertionError("boxscore/mcp_server.py에서 print() 사용 금지 (stdio 스트림 보호)")
+
+          # 6. boxscore/ 패키지 내 위험 호출(subprocess, os.system, eval, exec) 및 금지 URL 검사
+          for py_file in (root / "boxscore").rglob("*.py"):
+              src = py_file.read_text(encoding="utf-8")
+              assert "https://www.mlbstatic.com" not in src and "http://www.mlbstatic.com" not in src, (
+                  f"MLB 공식 로고/이미지 URL 금지 위반: {py_file}"
+              )
+              tree = ast.parse(src)
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      for alias in node.names:
+                          assert alias.name != "subprocess", f"subprocess 금지: {py_file}"
+                  elif isinstance(node, ast.ImportFrom):
+                      assert node.module != "subprocess", f"subprocess 금지: {py_file}"
+                  elif isinstance(node, ast.Call):
+                      if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
+                          raise AssertionError(f"{node.func.id}() 사용 금지: {py_file}")
+                      if (
+                          isinstance(node.func, ast.Attribute)
+                          and isinstance(node.func.value, ast.Name)
+                          and node.func.value.id == "os"
+                          and node.func.attr in {"system", "popen"}
+                      ):
+                          raise AssertionError(f"os.{node.func.attr}() 사용 금지: {py_file}")
+
+          print("All public MCP security, compliance, and metadata checks passed.")
+          EOF
+
+  dependency-audit:
+    name: Dependency Vulnerability Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run pip-audit on installed dependencies
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -e .
+          uvx pip-audit --path .venv/lib/python*/site-packages
