@@ -5,6 +5,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [Rilis terbaru](https://github.com/CMListerine/boxscore/releases/latest)
+
 Paket **CLI · MCP Server · Agent Skill lokal untuk penggunaan pribadi** berbasis [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI) yang secara otomatis menganalisis angka statistik Boxscore dan Linescore Major League Baseball (MLB) guna menghasilkan **ringkasan poin penting harian per tim**.
 
 > **Catatan bahasa keluaran**: Template ringkasan Markdown bawaan CLI menghasilkan teks dalam bahasa Korea (tersedia juga output JSON terstruktur via `--format json` / `output_format="json"`). Saat digunakan bersama asisten AI melalui MCP Server atau Agent Skill, AI dapat menyajikan ringkasan dalam Bahasa Indonesia sesuai preferensi Anda.
@@ -40,27 +42,24 @@ Paket **CLI · MCP Server · Agent Skill lokal untuk penggunaan pribadi** berbas
 
 ```bash
 # Ringkasan pertandingan sorotan & papan skor MLB harian (otomatis memilih tanggal default)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # Filter hanya pertandingan yang menampilkan pemain Korea
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # Rekap pertandingan terbaru per tim (mendukung singkatan, nama Inggris/Korea, atau ID tim)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
+uvx boxscore team LAD
 ```
 
-Setelah versi 0.3.0 terbit di PyPI, gunakan `uvx boxscore daily` untuk ringkasan harian dan `uvx boxscore mcp` atau `uvx --from boxscore boxscore-mcp` untuk menjalankan server. Lihat [panduan rilis dalam bahasa Korea](./docs/RELEASING.md).
+Jalankan server MCP lokal dengan `uvx boxscore mcp`. Lihat bagian pengaturan server MCP di bawah untuk konfigurasi klien.
+
+Jika perintah menjalankan versi lama yang sudah terpasang, gunakan `uvx boxscore@latest daily` untuk menjalankan versi terbaru dari PyPI. Anda juga dapat mengganti argumen `boxscore` dengan `boxscore@latest` dalam konfigurasi MCP.
 
 ### 2) Instalasi CLI secara global
 
 ```bash
-# Menggunakan uv tool
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# Atau clone secara lokal
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -136,11 +135,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -203,11 +198,15 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## Pengembangan, Pengujian & Tata Kelola GitHub
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
 uv build
 ```
+
+Langkah menyiapkan dan menerbitkan paket tersedia di [panduan rilis dalam bahasa Korea](./docs/RELEASING.md).
 
 - **CI Otomatis**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Matriks pengujian & build Python 3.11–3.13, verifikasi handshake stdio MCP, penjaga kebijakan MCP publik & kepatuhan MLBAM, serta `pip-audit`
 - **Tata Kelola & Kebijakan**: [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [AGENTS.md](./AGENTS.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

@@ -7,6 +7,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [최신 릴리스](https://github.com/CMListerine/boxscore/releases/latest)
+
 [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI)를 활용해 메이저리그(MLB) 경기의 박스스코어·이닝 점수 수치를 자동 분석하고 **팀별 데일리 요점 정리**를 제공하는 **로컬 개인용** **CLI · MCP 서버 · Agent Skill** 패키지입니다.
 
 ---
@@ -40,27 +42,24 @@
 
 ```bash
 # 오늘(또는 기본 경기일) MLB 이슈 경기 요약
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # 코리안 리거 출전 경기만 보기
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # 특정 구단 최근 경기 리캡 (약어·한글명·영문명 모두 가능)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team 다저스
+uvx boxscore team 다저스
 ```
 
-[PyPI 배포](./docs/RELEASING.md)가 완료되면 `uvx boxscore daily`로 실행할 수 있습니다. MCP 서버는 `uvx boxscore mcp` 또는 `uvx --from boxscore boxscore-mcp`로 시작합니다.
+로컬 MCP 서버는 `uvx boxscore mcp`로 시작합니다. 클라이언트 설정은 아래 MCP 서버 설정을 참고하세요.
+
+기존 설치 버전이 실행된다면 `uvx boxscore@latest daily`로 PyPI의 최신 버전을 실행하세요. MCP 설정에서도 인자 `boxscore`를 `boxscore@latest`로 바꿀 수 있습니다.
 
 ### 2) 전역 CLI로 설치
 
 ```bash
-# uv tool 사용 시
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# 또는 저장소 클론 후 로컬 설치
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -138,11 +137,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -205,6 +200,8 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## 개발, 테스트 및 GitHub 거버넌스
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
