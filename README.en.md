@@ -5,6 +5,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [Latest release](https://github.com/CMListerine/boxscore/releases/latest)
+
 A **local, personal-use** **CLI · MCP server · Agent Skill** package powered by [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI) that automatically analyzes Major League Baseball (MLB) boxscore and linescore statistics to generate **daily team recaps and key game highlights**.
 
 > **Note on output language**: Built-in CLI/Markdown summary templates are written in Korean (with full structured JSON via `--format json` / `output_format="json"`). When connected to an AI client via MCP or Agent Skill, your assistant can present briefings in English or any language you prefer.
@@ -40,27 +42,24 @@ A **local, personal-use** **CLI · MCP server · Agent Skill** package powered b
 
 ```bash
 # Daily MLB issue games & scoreboard recap (auto-selects default game date)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # Filter games featuring Korean MLB players
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # Recent team recaps (supports abbreviations, English/Korean names, or team IDs)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
+uvx boxscore team LAD
 ```
 
-Once version 0.3.0 is published on PyPI, use `uvx boxscore daily` for a recap and `uvx boxscore mcp` or `uvx --from boxscore boxscore-mcp` for the server. See the [release guide in Korean](./docs/RELEASING.md).
+Run the local MCP server with `uvx boxscore mcp`. See the MCP server setup below for the client configuration.
+
+If an older installed version runs, use `uvx boxscore@latest daily` to run the latest version from PyPI. You can also replace `boxscore` with `boxscore@latest` in the MCP arguments.
 
 ### 2) Install globally as a CLI tool
 
 ```bash
-# Using uv tool
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# Or clone locally
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -136,11 +135,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -203,11 +198,15 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## Development, Testing & GitHub Governance
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
 uv build
 ```
+
+Release maintainers can follow the [release guide in Korean](./docs/RELEASING.md).
 
 - **Automated CI**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Python 3.11–3.13 test/build matrix, stdio MCP handshake verification, public MCP policy guard (`stdout` hygiene, forbidden calls/URLs, version sync), and `pip-audit`
 - **Governance & Policies**: [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [AGENTS.md](./AGENTS.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

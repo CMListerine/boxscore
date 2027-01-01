@@ -5,6 +5,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [Bản phát hành mới nhất](https://github.com/CMListerine/boxscore/releases/latest)
+
 Gói **CLI · MCP Server · Agent Skill chạy cục bộ dành cho cá nhân** sử dụng [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI) để tự động phân tích số liệu Boxscore và điểm từng hiệp (Linescore) của Giải Bóng chày Nhà nghề Mỹ (MLB), tạo **bản tóm tắt điểm nhấn hàng ngày theo từng đội**.
 
 > **Lưu ý về ngôn ngữ đầu ra**: Mẫu tóm tắt Markdown tích hợp sẵn trong CLI xuất kết quả bằng tiếng Hàn (hỗ trợ xuất JSON đầy đủ qua `--format json` / `output_format="json"`). Khi kết nối qua MCP Server hoặc Agent Skill, trợ lý AI có thể tổng hợp và trình bày bản tin hoàn toàn bằng tiếng Việt theo yêu cầu của bạn.
@@ -40,27 +42,24 @@ Gói **CLI · MCP Server · Agent Skill chạy cục bộ dành cho cá nhân** 
 
 ```bash
 # Tóm tắt các trận MLB tâm điểm & bảng tỷ số theo ngày mặc định
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # Chỉ lọc các trận có cầu thủ Hàn Quốc thi đấu
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # Tóm tắt các trận gần đây của một đội (hỗ trợ mã đội, tên Anh/Hàn, ID)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
+uvx boxscore team LAD
 ```
 
-Sau khi phiên bản 0.3.0 được phát hành trên PyPI, bạn có thể dùng `uvx boxscore daily` để xem bản tin hằng ngày và `uvx boxscore mcp` hoặc `uvx --from boxscore boxscore-mcp` để chạy máy chủ. Xem [hướng dẫn phát hành bằng tiếng Hàn](./docs/RELEASING.md).
+Chạy máy chủ MCP cục bộ bằng `uvx boxscore mcp`. Xem mục cấu hình máy chủ MCP bên dưới để thiết lập ứng dụng khách.
+
+Nếu lệnh chạy phiên bản cũ đã cài đặt, hãy dùng `uvx boxscore@latest daily` để chạy phiên bản mới nhất từ PyPI. Bạn cũng có thể đổi đối số `boxscore` thành `boxscore@latest` trong cấu hình MCP.
 
 ### 2) Cài đặt CLI toàn cục
 
 ```bash
-# Sử dụng uv tool
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# Hoặc clone về cài cục bộ
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -136,11 +135,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -203,11 +198,15 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## Phát triển, Kiểm thử & Quản trị GitHub
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
 uv build
 ```
+
+Xem cách thiết lập và phát hành gói trong [hướng dẫn phát hành bằng tiếng Hàn](./docs/RELEASING.md).
 
 - **CI tự động**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Kiểm thử & đóng gói Python 3.11–3.13, kiểm tra bắt tay stdio MCP, bộ lọc chính sách bảo mật & MLBAM, và `pip-audit`
 - **Tài liệu quản trị**: [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [AGENTS.md](./AGENTS.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

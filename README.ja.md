@@ -5,6 +5,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [最新リリース](https://github.com/CMListerine/boxscore/releases/latest)
+
 [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI) を活用し、メジャーリーグ（MLB）のボックススコアおよびイニングスコアの事実数値データを自動分析して、**チーム別デイリー要点まとめ**を提供する**ローカル個人用** **CLI · MCP サーバー · Agent Skill** パッケージです。
 
 > **出力言語に関するご案内**: 内蔵の CLI / Markdown 要約テンプレートは韓国語で生成されます（`--format json` / `output_format="json"` で構造化 JSON 取得も可能）。MCP サーバーや Agent Skill 経由で AI エージェントから利用すれば、日本語で自然なブリーフィングを作成できます。
@@ -40,27 +42,24 @@
 
 ```bash
 # 当日（またはデフォルト試合日）の MLB 注目試合まとめ
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # 韓国人メジャーリーガー出場試合のみ表示
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # 特定球団の直近試合リキャップ（略称・英語名・韓国語名・ID 対応）
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
+uvx boxscore team LAD
 ```
 
-PyPI での 0.3.0 公開後は `uvx boxscore daily` で試合の要約を表示し、`uvx boxscore mcp` または `uvx --from boxscore boxscore-mcp` でサーバーを起動できます。[リリース手順（韓国語）](./docs/RELEASING.md)もご覧ください。
+ローカル MCP サーバーは `uvx boxscore mcp` で起動できます。クライアントの設定例は下の MCP サーバー設定をご覧ください。
+
+インストール済みの旧バージョンが起動する場合は、`uvx boxscore@latest daily` で PyPI の最新版を実行できます。MCP の引数でも `boxscore` を `boxscore@latest` に変更できます。
 
 ### 2) グローバル CLI としてインストール
 
 ```bash
-# uv tool を使う場合
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# またはリポジトリをクローンしてローカル導入
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -136,11 +135,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -203,11 +198,15 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## 開発・テスト・GitHub ガバナンス
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
 uv build
 ```
+
+配布の設定と公開手順は[リリース手順（韓国語）](./docs/RELEASING.md)をご覧ください。
 
 - **自動 CI**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — Python 3.11〜3.13 テスト＆ビルド、stdio MCP ハンドシェイク検証、公開 MCP ポリシーガード（`stdout` 保護・危険呼び出し/禁止 URL チェック・バージョン同期）、`pip-audit`
 - **ガバナンス文書**: [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [AGENTS.md](./AGENTS.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

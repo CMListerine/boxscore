@@ -5,6 +5,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI & MCP Policy Guard](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml/badge.svg)](https://github.com/CMListerine/boxscore/actions/workflows/ci.yml)
 
+[PyPI](https://pypi.org/project/boxscore/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.CMListerine%2Fboxscore/versions/latest) · [รุ่นล่าสุด](https://github.com/CMListerine/boxscore/releases/latest)
+
 แพ็กเกจ **CLI · MCP Server · Agent Skill สำหรับใช้งานส่วนบุคคลบนเครื่องของคุณเอง (Local)** ที่ใช้ [toddrob99/MLB-StatsAPI](https://github.com/toddrob99/MLB-StatsAPI) ในการวิเคราะห์สถิติ Boxscore และคะแนนรายอินนิงของเมเจอร์ลีกเบสบอล (MLB) เพื่อสร้าง**สรุปประเด็นสำคัญรายวันแยกตามทีม**โดยอัตโนมัติ
 
 > **หมายเหตุเรื่องภาษาเอาต์พุต**: เทมเพลตสรุป Markdown ในตัว CLI สร้างผลลัพธ์เป็นภาษาเกาหลี (สามารถดึงข้อมูลโครงสร้าง JSON ได้ด้วย `--format json` / `output_format="json"`) เมื่อใช้งานผ่าน MCP หรือ Agent Skill กับ AI ผู้ช่วย AI สามารถสรุปและอธิบายเป็นภาษาไทยให้คุณได้ทันที
@@ -40,27 +42,24 @@
 
 ```bash
 # สรุปเกมเด่นและสกอร์บอร์ด MLB ประจำวัน (เลือกวันแข่งเริ่มต้นให้อัตโนมัติ)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily
+uvx boxscore daily
 
 # กรองเฉพาะเกมที่มีผู้เล่นเกาหลีลงสนาม
-uvx --from git+https://github.com/CMListerine/boxscore boxscore daily -k
+uvx boxscore daily -k
 
 # สรุปผลงานล่าสุดของทีม (รองรับตัวย่อ, ชื่ออังกฤษ/เกาหลี และ Team ID)
-uvx --from git+https://github.com/CMListerine/boxscore boxscore team LAD
+uvx boxscore team LAD
 ```
 
-หลังเผยแพร่เวอร์ชัน 0.3.0 บน PyPI แล้ว ใช้ `uvx boxscore daily` เพื่อดูสรุปรายวัน และ `uvx boxscore mcp` หรือ `uvx --from boxscore boxscore-mcp` เพื่อเริ่มเซิร์ฟเวอร์ ดู[คู่มือการเผยแพร่ภาษาเกาหลี](./docs/RELEASING.md)
+เริ่มเซิร์ฟเวอร์ MCP ในเครื่องด้วย `uvx boxscore mcp` ดูตัวอย่างการตั้งค่าไคลเอนต์ในหัวข้อการตั้งค่าเซิร์ฟเวอร์ MCP ด้านล่าง
+
+หากคำสั่งเรียกเวอร์ชันเก่าที่ติดตั้งไว้ ให้ใช้ `uvx boxscore@latest daily` เพื่อรันเวอร์ชันล่าสุดจาก PyPI ในการตั้งค่า MCP สามารถเปลี่ยนอาร์กิวเมนต์ `boxscore` เป็น `boxscore@latest` ได้เช่นกัน
 
 ### 2) ติดตั้งเป็นคำสั่ง CLI ระดับเครื่อง
 
 ```bash
-# ใช้ uv tool
-uv tool install git+https://github.com/CMListerine/boxscore
-
-# หรือโคลนมาติดตั้งแบบ Local
-git clone https://github.com/CMListerine/boxscore.git
-cd boxscore
-uv venv .venv && uv pip install --python .venv/bin/python -e .
+uv tool install boxscore
+boxscore --version
 ```
 
 ---
@@ -136,11 +135,7 @@ boxscore cache clear
   "mcpServers": {
     "boxscore": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/CMListerine/boxscore",
-        "boxscore-mcp"
-      ]
+      "args": ["boxscore", "mcp"]
     }
   }
 }
@@ -203,11 +198,15 @@ cp -r skills/boxscore ~/.agents/skills/boxscore
 ## การพัฒนา การทดสอบ และกฎเกณฑ์ GitHub
 
 ```bash
+git clone https://github.com/CMListerine/boxscore.git
+cd boxscore
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/pytest -v
 uv build
 ```
+
+ดูวิธีตั้งค่าและเผยแพร่แพ็กเกจได้ใน[คู่มือการเผยแพร่ภาษาเกาหลี](./docs/RELEASING.md)
 
 - **CI อัตโนมัติ**: [.github/workflows/ci.yml](./.github/workflows/ci.yml) — ทดสอบและบิลด์บน Python 3.11–3.13, ตรวจสอบ MCP stdio Handshake, ตรวจสอบนโยบายความปลอดภัยและข้อกำหนด MLBAM และ `pip-audit`
 - **เอกสารนโยบาย**: [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [AGENTS.md](./AGENTS.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
